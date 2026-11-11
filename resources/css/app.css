@@ -1,0 +1,1243 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+    :root {
+        --font-sans: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+        /* Forest Green & Emerald 60-30-10 Color System
+         * 60% Dominant: #F8FAFC (Canvas) & #FFFFFF (Cards/Surfaces)
+         * 30% Secondary: #0F172A (Deep Slate), #475569 & #64748B (Typography), #F1F5F9 (Muted Surfaces)
+         * 10% Accent: #059669 (Emerald) & #00563F (Forest Green)
+         */
+        --navy: #0F172A;
+        --royal-blue: #047857;
+        --royal-bright: #059669;
+        --gold: #059669;
+        --gold-dark: #047857;
+        --gold-light: #ECFDF5;
+        --bg-base: #F8FAFC;
+        --bg-surface: #FFFFFF;
+        --bg-elevated: #FFFFFF;
+        --bg-card-inner: #F8FAFC;
+        --text-primary: #0F172A;
+        --text-secondary: #475569;
+        --text-muted: #64748B;
+        --success: #10B981;
+        --warning: #D97706;
+        --error: #DC2626;
+        --teal: #0D9488;
+
+        /* Brand Accents (10%) */
+        --primary: #059669;
+        --primary-hover: #047857;
+        --primary-light: rgba(5, 150, 105, 0.08);
+        --primary-glow: rgba(5, 150, 105, 0.18);
+
+        --accent-gold: #059669;
+        --accent-gold-dark: #047857;
+        --accent-gold-glow: rgba(5, 150, 105, 0.2);
+        --accent-cyan: #0D9488;
+        --accent-emerald: #10B981;
+        --accent-amber: #D97706;
+        --accent-rose: #DC2626;
+        --accent-violet: #059669;
+
+        /* Borders */
+        --border-subtle: #E2E8F0;
+        --border-hover: #6EE7B7;
+        --border-accent: rgba(5, 150, 105, 0.3);
+
+        /* Radii & Transitions */
+        --radius-sm: 8px;
+        --radius-md: 12px;
+        --radius-lg: 16px;
+        --radius-full: 9999px;
+
+        /* Modern Layered Elevation & Shadows */
+        --shadow-xs: 0 1px 2px 0 rgba(15, 23, 42, 0.04);
+        --shadow-sm: 0 1px 3px 0 rgba(15, 23, 42, 0.04), 0 1px 2px -1px rgba(15, 23, 42, 0.04);
+        --shadow-card: 0 1px 3px 0 rgba(15, 23, 42, 0.04), 0 4px 12px -2px rgba(15, 23, 42, 0.03);
+        --shadow-card-hover: 0 12px 28px -6px rgba(15, 23, 42, 0.09), 0 4px 10px -2px rgba(15, 23, 42, 0.04);
+        --shadow-modal: 0 25px 60px -15px rgba(15, 23, 42, 0.28), 0 10px 20px -5px rgba(15, 23, 42, 0.08);
+        --shadow-glow-blue: 0 4px 20px -2px rgba(5, 150, 105, 0.25);
+        --shadow-bevel: none;
+
+        --transition-fast: 0.15s ease;
+        --transition-base: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    /*
+     * Global UI scale & typography.
+     */
+    html {
+        font-size: 100%;
+        scroll-behavior: smooth;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'tnum';
+    }
+
+    body {
+        @apply font-sans text-slate-900 min-h-screen antialiased leading-relaxed;
+        overflow-x: clip;
+        background-color: #E3F5EC;
+    }
+}
+
+@layer components {
+    /* ── App Shell Layout (Forest Green & Emerald Workspace) ──────────── */
+    .app-container {
+        @apply flex flex-row min-h-screen items-stretch;
+        background-color: #E3F5EC;
+    }
+
+    .sidebar {
+        @apply w-[16rem] flex flex-col sticky top-0 h-[100dvh] max-h-[100dvh] z-30 text-white shrink-0 border-r border-emerald-800;
+        background-color: #022C22;
+    }
+
+    /* Minimalist Thin Scrollbar Utility */
+    .custom-scrollbar-minimal {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+    }
+
+    .custom-scrollbar-minimal::-webkit-scrollbar {
+        width: 4px;
+        height: 4px;
+    }
+
+    .custom-scrollbar-minimal::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    .custom-scrollbar-minimal::-webkit-scrollbar-thumb {
+        background: rgba(148, 163, 184, 0.35);
+        border-radius: 9999px;
+    }
+
+    .nav-section-title {
+        @apply text-[0.65rem] font-semibold text-slate-400 uppercase tracking-widest my-2.5 mx-2.5 flex items-center gap-1.5;
+    }
+
+    .nav-item {
+        @apply flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 text-[0.825rem] font-medium bg-transparent border border-transparent cursor-pointer transition-all text-left w-full hover:text-white hover:bg-white/5;
+    }
+
+    .nav-item.active {
+        @apply text-white font-semibold;
+        background-color: #00563F;
+    }
+
+    .nav-dropdown {
+        @apply flex flex-col mb-0.5;
+    }
+
+    .nav-dropdown-toggle {
+        @apply flex items-center justify-between w-full px-3.5 py-2.5 rounded-lg text-slate-300 text-[0.825rem] font-medium bg-transparent border border-transparent cursor-pointer transition-all text-left hover:text-white hover:bg-white/5;
+    }
+
+    .nav-dropdown-toggle.open {
+        @apply text-white bg-white/5;
+    }
+
+    .nav-sub-menu {
+        @apply flex flex-col gap-1 pl-3.5 mt-1 mb-1.5 border-l border-white/15 ml-4;
+    }
+
+    .nav-sub-item {
+        @apply flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-slate-300 text-xs font-medium bg-transparent border border-transparent cursor-pointer transition-all text-left w-full hover:text-white hover:bg-white/5;
+    }
+
+    .nav-sub-item.active {
+        @apply text-white font-semibold;
+        background-color: #00563F;
+    }
+
+    .sidebar-backdrop {
+        @apply fixed inset-0 z-40 backdrop-blur-sm;
+        background: rgba(6, 78, 59, 0.55);
+    }
+
+    .main-wrapper {
+        @apply flex-1 flex flex-col min-w-0 w-full;
+    }
+
+    .topbar {
+        @apply min-h-[3.75rem] bg-[#00563F] text-white border-b border-emerald-800 flex items-center justify-between px-6 lg:px-8 sticky top-0 z-20;
+    }
+
+    .content-area {
+        @apply p-5 lg:p-7 flex-1 max-w-[96rem] mx-auto w-full box-border;
+    }
+
+    /* ── Panels, Cards & KPIs ─────────────────────────────────────────── */
+    .panel {
+        @apply bg-white border border-emerald-200 border-t-[3px] border-t-emerald-600 rounded-2xl p-6 mb-6 transition-all duration-200;
+        box-shadow: 0 2px 10px -2px rgba(0, 86, 63, 0.08), 0 1px 3px rgba(0, 86, 63, 0.04);
+    }
+
+    .panel:hover {
+        box-shadow: 0 6px 20px -4px rgba(0, 86, 63, 0.12), 0 2px 6px -1px rgba(0, 86, 63, 0.06);
+    }
+
+    .panel-header {
+        @apply flex items-center justify-between mb-5 pb-4 border-b border-emerald-100 flex-wrap gap-4;
+    }
+
+    .panel-title {
+        @apply text-[1.0625rem] font-bold text-emerald-950 tracking-tight;
+    }
+
+    .panel-subtitle {
+        @apply text-[0.8125rem] text-emerald-700/80 mt-0.5;
+    }
+
+    .stats-grid {
+        @apply grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6;
+    }
+
+    .stat-card {
+        @apply bg-gradient-to-br from-emerald-50/90 via-white to-emerald-100/50 border border-emerald-200 rounded-2xl p-5 flex flex-col justify-between min-h-[138px] relative overflow-hidden transition-all duration-200;
+        box-shadow: 0 2px 8px -2px rgba(0, 86, 63, 0.08);
+    }
+
+    .stat-card:hover {
+        @apply border-emerald-500;
+        transform: translateY(-2px);
+        box-shadow: 0 12px 24px -6px rgba(0, 86, 63, 0.14);
+    }
+
+    .stat-card-clickable {
+        @apply cursor-pointer;
+    }
+
+    .stat-header {
+        @apply flex items-center justify-between mb-2.5;
+    }
+
+    .stat-title {
+        @apply text-[0.8125rem] font-medium text-slate-500;
+    }
+
+    .stat-icon-wrapper {
+        @apply flex items-center justify-center shrink-0 text-slate-400 transition-colors;
+    }
+
+    .stat-body {
+        @apply mb-2;
+    }
+
+    .stat-value {
+        @apply text-[2rem] font-bold text-slate-900 leading-none tracking-tight;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .stat-footer {
+        @apply flex items-center justify-between gap-2 text-xs text-slate-500 pt-1 mt-auto;
+    }
+
+    .stat-desc {
+        @apply text-slate-500 text-xs truncate;
+    }
+
+    .stat-badge {
+        @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[0.7rem] font-semibold leading-none whitespace-nowrap border border-transparent;
+    }
+
+    .stat-trend {
+        @apply inline-flex items-center gap-1 text-xs font-semibold;
+    }
+
+    .stat-trend.up {
+        @apply text-green-600;
+    }
+
+    .stat-trend.down {
+        @apply text-red-600;
+    }
+
+    .stat-trend.neutral {
+        @apply text-slate-500;
+    }
+
+    .dashboard-grid-two {
+        @apply grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-5 mb-6;
+    }
+
+    .dashboard-grid-split {
+        @apply grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-5 mb-6;
+    }
+
+    .schedule-item-card {
+        @apply bg-white border-b border-slate-100 py-3.5 flex justify-between items-center transition-all hover:bg-slate-50/60;
+    }
+
+    .workload-item-card {
+        @apply bg-white py-3 transition-all;
+    }
+
+    .quick-action-card {
+        @apply flex items-center gap-3 p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-emerald-950 text-xs font-semibold cursor-pointer transition-all text-left w-full hover:bg-emerald-600 hover:border-emerald-600 hover:text-white hover:shadow-sm;
+    }
+
+    /* ── Tables & Badges ──────────────────────────────────────────────── */
+    .table-responsive {
+        @apply w-full overflow-x-auto rounded-xl border border-emerald-200 bg-white;
+    }
+
+    .data-table {
+        @apply w-full border-collapse text-sm text-left;
+    }
+
+    .data-table th {
+        @apply px-4 py-3 text-emerald-900 font-bold uppercase text-[0.6875rem] tracking-wider border-b border-emerald-200 bg-emerald-100/75;
+    }
+
+    .data-table td {
+        @apply px-4 py-3.5 border-b border-emerald-100 text-slate-800 align-middle bg-white transition-colors;
+    }
+
+    .data-table tr:last-child td {
+        border-bottom: none;
+    }
+
+    .data-table tr:hover td {
+        @apply bg-emerald-50/60;
+    }
+
+    .badge {
+        @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold transition-all;
+    }
+
+    .badge-success {
+        @apply bg-emerald-50 text-emerald-700 border border-emerald-200/60;
+    }
+
+    .badge-warning {
+        @apply bg-amber-50 text-amber-700 border border-amber-200/60;
+    }
+
+    .badge-danger {
+        @apply bg-rose-50 text-rose-700 border border-rose-200/60;
+    }
+
+    .badge-info {
+        @apply bg-emerald-50 text-emerald-700 border border-emerald-200/70;
+    }
+
+    .badge-neutral {
+        @apply bg-slate-100 text-slate-600 border border-slate-200/70;
+    }
+
+    /* ── Buttons & Forms ──────────────────────────────────────────────── */
+    .btn {
+        @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all border border-transparent select-none active:scale-[0.99];
+    }
+
+    .btn-primary {
+        @apply text-white font-bold transition-all duration-200;
+        background: linear-gradient(135deg, #059669 0%, #00563F 100%);
+        border: 1px solid #047857;
+        box-shadow: 0 1px 3px rgba(5, 150, 105, 0.2), 0 4px 12px rgba(5, 150, 105, 0.15);
+    }
+
+    .btn-primary:hover {
+        background: linear-gradient(135deg, #10B981 0%, #059669 100%);
+        border-color: #059669;
+        box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25), 0 8px 20px rgba(5, 150, 105, 0.25);
+        transform: translateY(-1px);
+    }
+
+    .btn-gold {
+        @apply text-white font-bold transition-all duration-200;
+        background: linear-gradient(135deg, #059669 0%, #00563F 100%);
+        border: 1px solid #047857;
+        box-shadow: 0 1px 3px rgba(5, 150, 105, 0.2), 0 4px 12px rgba(5, 150, 105, 0.15);
+    }
+
+    .btn-gold:hover {
+        background: linear-gradient(135deg, #10B981 0%, #059669 100%);
+        border-color: #059669;
+        box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25), 0 8px 20px rgba(5, 150, 105, 0.25);
+        transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+        @apply bg-white text-slate-800 border border-slate-200/90 hover:bg-slate-50 hover:border-slate-300 transition-all duration-150;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    }
+
+    .btn-secondary:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08);
+    }
+
+    .btn-danger {
+        @apply bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-all duration-150;
+    }
+
+    .btn-ghost {
+        @apply bg-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 transition-colors;
+    }
+
+    .btn-sm {
+        @apply px-3.5 py-2 text-[0.8125rem] rounded-lg;
+    }
+
+    .form-group {
+        @apply flex flex-col gap-1.5 mb-4;
+    }
+
+    .form-label {
+        @apply text-xs font-bold text-slate-700 tracking-wide uppercase;
+    }
+
+    .form-input,
+    .form-select {
+        @apply w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 text-sm outline-none transition-all;
+        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
+
+    .form-input:focus,
+    .form-select:focus {
+        @apply border-emerald-600 ring-4 ring-emerald-500/15;
+    }
+
+    /* ── Modals & Drawers ─────────────────────────────────────────────── */
+    @keyframes modalSlideIn {
+        from {
+            opacity: 0;
+            transform: scale(0.97) translateY(8px);
+        }
+        to {
+            opacity: 1;
+            transform: scale(1) translateY(0);
+        }
+    }
+
+    .modal-overlay {
+        @apply fixed inset-0 bg-slate-950/65 backdrop-blur-md flex items-center justify-center z-50 p-6;
+    }
+
+    .modal-card {
+        @apply bg-white border border-slate-200/90 rounded-2xl w-full max-w-[640px] overflow-hidden text-slate-900 transition-all;
+        box-shadow: 0 25px 60px -15px rgba(15, 23, 42, 0.35), 0 10px 25px -5px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.1) inset;
+        animation: modalSlideIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .modal-header {
+        @apply px-6 py-5 border-b border-emerald-200 flex items-center justify-between bg-emerald-50/90;
+    }
+
+    .modal-body {
+        @apply p-6 max-h-[75vh] overflow-y-auto;
+    }
+
+    .modal-footer {
+        @apply px-6 py-4 border-t border-emerald-200 flex justify-end gap-3 bg-emerald-50/70;
+    }
+
+    .drawer-overlay {
+        @apply fixed inset-0 bg-emerald-950/55 backdrop-blur-sm z-50 flex justify-end;
+    }
+
+    .drawer-container {
+        @apply h-full bg-white border-l border-emerald-200 shadow-2xl flex flex-col text-slate-900;
+    }
+
+    .drawer-header {
+        @apply px-6 py-5 border-b border-emerald-200 flex items-center justify-between bg-emerald-50/90;
+    }
+
+    /* ── Timetable & Scheduling Elements ──────────────────────────────── */
+    .timetable-container {
+        @apply grid grid-cols-[80px_repeat(5,1fr)] gap-px bg-slate-200 border border-slate-200 rounded-xl overflow-hidden;
+    }
+
+    .timetable-header {
+        @apply bg-slate-50 p-3 text-center font-bold text-xs text-slate-900 uppercase tracking-wider;
+    }
+
+    .timetable-cell {
+        @apply bg-white min-h-[70px] p-1.5 relative;
+    }
+
+    .timetable-time-label {
+        @apply bg-slate-50 flex items-center justify-center text-xs font-mono text-slate-500;
+    }
+
+    .schedule-card {
+        @apply bg-slate-50 border border-slate-200 border-l-4 border-l-teal-600 rounded-lg p-2.5 mb-1.5 text-xs transition-all shadow-sm hover:-translate-y-0.5 hover:shadow-md hover:bg-white hover:z-10;
+    }
+
+    .timetable-control-panel {
+        @apply bg-white rounded-2xl border border-slate-200 p-3.5 px-5 shadow-sm flex items-center justify-between flex-wrap gap-4;
+    }
+
+    .timetable-filter-group {
+        @apply flex items-center gap-5 flex-wrap;
+    }
+
+    .timetable-select-pill {
+        @apply inline-flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-xs text-slate-700 transition-all focus-within:border-teal-700 focus-within:ring-2 focus-within:ring-teal-700/15 focus-within:bg-white;
+    }
+
+    .timetable-select-label {
+        @apply text-[0.7rem] font-extrabold text-slate-500 uppercase tracking-wider;
+    }
+
+    .timetable-select-input {
+        @apply border-none bg-transparent text-xs font-bold text-slate-900 outline-none cursor-pointer py-0.5 px-1;
+    }
+
+    .compact-pagination-bar {
+        @apply inline-flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-lg p-1 text-xs;
+    }
+
+    .compact-page-chip,
+    .compact-page-btn {
+        @apply inline-flex items-center justify-center min-w-[26px] h-[26px] px-2 rounded-md border-none bg-transparent text-slate-600 text-xs font-bold cursor-pointer transition-all hover:not(:disabled):bg-slate-200 hover:not(:disabled):text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed;
+    }
+
+    .compact-page-chip.active,
+    .compact-page-btn.active {
+        @apply bg-emerald-800 text-white shadow-sm;
+    }
+
+    /* ── Assessment & Gradebook Elements ──────────────────────────────── */
+    .assessment-card {
+        @apply bg-white border border-slate-200 rounded-2xl p-5 transition-all shadow-sm flex flex-col justify-between gap-4 hover:border-emerald-700 hover:-translate-y-0.5 hover:shadow-lg;
+    }
+
+    .gradebook-table-container {
+        @apply overflow-x-auto bg-white border border-emerald-200 rounded-xl;
+    }
+
+    .gradebook-table {
+        @apply w-full border-collapse text-sm;
+    }
+
+    .gradebook-table th {
+        @apply bg-emerald-100/80 text-emerald-950 font-bold uppercase text-xs tracking-wider px-4 py-3.5 border-b-2 border-emerald-200 text-left;
+    }
+
+    .gradebook-table td {
+        @apply px-4 py-3 border-b border-emerald-100 align-middle;
+    }
+
+    .gradebook-input {
+        @apply w-20 px-2.5 py-1.5 text-sm font-bold text-center border border-slate-300 rounded-lg outline-none transition-all focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20;
+    }
+
+    .academic-badge-honors {
+        @apply bg-amber-100 text-amber-800 border border-amber-300 font-bold px-2.5 py-1 rounded-full text-xs inline-flex items-center gap-1.5;
+    }
+
+    .academic-badge-passed {
+        @apply bg-green-100 text-green-800 border border-green-300 font-bold px-2 py-0.5 rounded-full text-xs inline-flex items-center gap-1;
+    }
+
+    .academic-badge-failed {
+        @apply bg-red-100 text-red-800 border border-red-300 font-bold px-2 py-0.5 rounded-full text-xs inline-flex items-center gap-1;
+    }
+
+    /* ── Landing Page Design System ───────────────────────────────────── */
+    .landing-body {
+        @apply bg-[#022C22] text-slate-50 font-sans min-h-screen;
+        overflow-x: clip;
+    }
+
+    .landing-nav-glass {
+        @apply bg-[#022C22]/85 backdrop-blur-md border-b border-emerald-500/25;
+    }
+
+    .landing-hero-bg {
+        @apply relative overflow-hidden;
+        background: radial-gradient(circle at 50% 20%, rgba(5, 150, 105, 0.4) 0%, rgba(6, 78, 59, 0.92) 70%, #022C22 100%);
+    }
+
+    .landing-card-glass {
+        @apply bg-[#064E3B]/65 backdrop-blur-md border border-white/10 rounded-2xl transition-all hover:border-emerald-400/40 hover:-translate-y-1 hover:shadow-2xl;
+    }
+
+    .landing-card-white {
+        @apply bg-white border border-slate-200 rounded-2xl shadow-sm transition-all hover:border-emerald-600 hover:shadow-xl hover:-translate-y-0.5;
+    }
+
+    .timetable-filter-chip {
+        @apply px-4 py-2 rounded-full text-xs font-semibold cursor-pointer transition-all border border-white/15 bg-slate-950/50 text-slate-400 inline-flex items-center gap-1.5 hover:bg-emerald-900/50 hover:text-white hover:border-emerald-500/50;
+    }
+
+    .timetable-filter-chip.active {
+        @apply text-white border-emerald-400 shadow-md;
+        background: linear-gradient(135deg, #00563F 0%, #059669 100%);
+    }
+
+    .sandbox-card {
+        @apply rounded-2xl border border-emerald-500/35 shadow-2xl;
+        background: linear-gradient(145deg, rgba(6, 78, 59, 0.85) 0%, rgba(2, 44, 34, 0.95) 100%);
+    }
+
+    .sandbox-tab {
+        @apply px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer transition-all inline-flex items-center gap-2;
+    }
+
+    .sandbox-tab.active {
+        @apply bg-amber-500 text-slate-900 shadow-md;
+    }
+
+    .sandbox-tab:not(.active) {
+        @apply bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white;
+    }
+
+    /* ── SRNHS Centered Modals ────────────────────────────────────────── */
+    .srnhs-modal-overlay {
+        @apply fixed inset-0 z-[9990] flex items-center justify-center p-4 backdrop-blur-sm;
+        background: rgba(15, 23, 42, 0.45);
+    }
+
+    .srnhs-overlay-enter {
+        animation: modalFadeIn 200ms ease-out forwards;
+    }
+
+    .srnhs-overlay-exit {
+        animation: modalFadeOut 150ms ease-in forwards;
+    }
+
+    .srnhs-modal-box {
+        @apply bg-white border border-slate-200 rounded-2xl shadow-2xl w-full overflow-hidden;
+        will-change: transform, opacity;
+    }
+
+    .srnhs-modal-enter {
+        animation: modalScaleIn 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .srnhs-modal-exit {
+        animation: modalScaleOut 150ms ease-in forwards;
+    }
+
+    .srnhs-modal-header {
+        @apply px-5 py-4 border-b border-emerald-200 bg-emerald-50/90 flex items-center justify-between;
+    }
+
+    .srnhs-modal-title {
+        @apply m-0 text-base font-bold text-emerald-950;
+    }
+
+    .srnhs-modal-close-btn {
+        @apply bg-transparent border-none cursor-pointer text-emerald-700 p-1 rounded-md flex items-center justify-center transition-all hover:bg-emerald-100 hover:text-emerald-950;
+    }
+
+    .srnhs-modal-body {
+        @apply px-5 py-4;
+    }
+
+    /* ── Authentication (Login — 70% Forest Green Theme) ──────────────── */
+    .auth-page {
+        @apply min-h-screen flex items-center justify-center px-4 py-10;
+        background: linear-gradient(135deg, #022C22 0%, #00563F 50%, #047857 100%);
+    }
+
+    .auth-shell {
+        @apply w-full flex flex-col items-stretch gap-6;
+        max-width: 26rem;
+    }
+
+    .auth-brand {
+        @apply flex items-center justify-center gap-3;
+    }
+
+    .auth-logo {
+        @apply w-11 h-11 rounded-full object-cover shrink-0;
+        box-shadow: 0 0 0 2px rgba(167, 243, 208, 0.5), 0 4px 12px rgba(0, 0, 0, 0.2);
+    }
+
+    .auth-brand-text {
+        @apply flex flex-col leading-tight;
+    }
+
+    .auth-brand-name {
+        @apply text-[0.95rem] font-bold text-white tracking-tight;
+    }
+
+    .auth-brand-sub {
+        @apply text-xs text-emerald-200 font-medium;
+    }
+
+    .auth-card {
+        @apply bg-white rounded-2xl p-7 sm:p-8;
+        border: 1px solid rgba(167, 243, 208, 0.5);
+        box-shadow: 0 20px 45px -12px rgba(2, 44, 34, 0.45);
+    }
+
+    .auth-tabs {
+        @apply grid grid-cols-3 gap-1 p-1 rounded-xl mb-7;
+        background: #ECFDF5;
+        border: 1px solid #D1FAE5;
+    }
+
+    .auth-tab {
+        @apply py-2 text-sm font-semibold text-emerald-800 rounded-lg border-0 bg-transparent cursor-pointer transition-all;
+    }
+
+    .auth-tab:hover:not(.active) {
+        @apply text-emerald-950 bg-emerald-100/60;
+    }
+
+    .auth-tab.active {
+        @apply bg-emerald-700 text-white;
+        box-shadow: 0 1px 3px rgba(0, 86, 63, 0.25);
+    }
+
+    .auth-heading {
+        @apply mb-6;
+    }
+
+    .auth-heading h1 {
+        @apply text-[1.375rem] font-bold text-slate-900 tracking-tight m-0 leading-tight;
+    }
+
+    .auth-heading p {
+        @apply text-sm text-slate-500 mt-1.5 mb-0;
+    }
+
+    .auth-error {
+        @apply flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2.5 mb-5;
+    }
+
+    .auth-error svg {
+        @apply shrink-0 mt-0.5;
+    }
+
+    .auth-form {
+        @apply flex flex-col gap-4;
+    }
+
+    .auth-field {
+        @apply flex flex-col gap-1.5;
+    }
+
+    .auth-field label {
+        @apply text-sm font-medium text-slate-700;
+    }
+
+    .auth-input-wrap {
+        @apply relative flex items-center;
+    }
+
+    .auth-input-icon {
+        @apply absolute left-3.5 text-slate-400 pointer-events-none;
+    }
+
+    .auth-input-wrap input {
+        @apply w-full h-11 pl-10 pr-10 text-[0.9375rem] text-slate-900 bg-white rounded-lg outline-none transition-all;
+        border: 1px solid #D5DBE5;
+    }
+
+    .auth-input-wrap input::placeholder {
+        @apply text-slate-400;
+    }
+
+    .auth-input-wrap input:hover {
+        border-color: #B8C2D2;
+    }
+
+    .auth-input-wrap input:focus {
+        border-color: #059669;
+        box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.14);
+    }
+
+    .auth-input-action {
+        @apply absolute right-2 w-8 h-8 flex items-center justify-center rounded-md text-slate-400 bg-transparent border-0 cursor-pointer transition-colors hover:text-slate-700 hover:bg-slate-100;
+    }
+
+    .auth-submit {
+        @apply mt-2 h-11 w-full inline-flex items-center justify-center gap-2 rounded-lg text-[0.9375rem] font-semibold text-white border-0 cursor-pointer transition-all;
+        background: #00563F;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+    }
+
+    .auth-submit:hover:not(:disabled) {
+        background: #047857;
+    }
+
+    .auth-submit:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.3);
+    }
+
+    .auth-submit:disabled {
+        @apply opacity-70 cursor-not-allowed;
+    }
+
+    .auth-spin {
+        @apply animate-spin;
+    }
+
+    .auth-notice {
+        @apply flex items-start gap-2 mt-6 pt-5 text-xs text-slate-500 leading-relaxed;
+        border-top: 1px solid #EEF1F5;
+    }
+
+    .auth-notice svg {
+        @apply shrink-0 mt-0.5 text-slate-400;
+    }
+
+    .auth-footer {
+        @apply flex items-center justify-between gap-3 flex-wrap text-xs text-emerald-200/90 px-1;
+    }
+
+    .auth-link {
+        @apply inline-flex items-center gap-1.5 text-xs font-medium text-emerald-100 bg-transparent border-0 p-0 cursor-pointer transition-colors hover:text-white;
+    }
+}
+
+@layer utilities {
+    /* ── Text Gradients ───────────────────────────────────────────────── */
+    .text-gradient-gold {
+        background: linear-gradient(135deg, #F59E0B 0%, #FBBF24 50%, #FCD34D 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+
+    .text-gradient-cyan {
+        background: linear-gradient(135deg, #38BDF8 0%, #60A5FA 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+
+    /* ── Spinner & Dynamic Animations ─────────────────────────────────── */
+    .spinner {
+        @apply w-7 h-7 rounded-full animate-spin border-[3px] border-teal-600/15 border-t-teal-600;
+    }
+
+    .live-indicator {
+        animation: livePulse 2s infinite ease-in-out;
+    }
+}
+
+/* ── Responsive Mobile Overrides ──────────────────────────────────── */
+@media (max-width: 1024px) {
+    .sidebar {
+        @apply fixed top-0 left-0 bottom-0 h-[100dvh] max-h-[100dvh] z-50 -translate-x-full transition-transform duration-300 w-[16rem] shadow-2xl;
+    }
+    .sidebar.mobile-open {
+        @apply translate-x-0;
+    }
+    .mobile-menu-btn {
+        display: inline-flex !important;
+    }
+}
+
+@media (min-width: 1025px) {
+    .mobile-menu-btn {
+        display: none !important;
+    }
+}
+
+/* ── Print Media Optimization ─────────────────────────────────────── */
+@media print {
+    .sidebar,
+    .topbar,
+    .btn,
+    .no-print {
+        display: none !important;
+    }
+
+    body {
+        background: #FFFFFF !important;
+        color: #000000 !important;
+    }
+
+    .main-wrapper,
+    .content-area,
+    .app-container {
+        padding: 0 !important;
+        margin: 0 !important;
+        max-width: 100% !important;
+        box-shadow: none !important;
+    }
+
+    .panel {
+        border: none !important;
+        box-shadow: none !important;
+    }
+
+    .printable-sheet {
+        page-break-after: always;
+        padding: 1.5cm;
+    }
+}
+
+@layer utilities {
+    .shadow-xs {
+        box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.04);
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   AMOLED DEEP BLACK NIGHT MODE — HIGH-CONTRAST WHITE & ZINC (VERCEL / LINEAR STYLE)
+   60% Pure Black (#000000 / #09090B), 30% Zinc Surfaces (#141417 / #27272A), 10% Crisp White (#FFFFFF)
+   ═══════════════════════════════════════════════════════════════════════════ */
+html.dark {
+    --bg-base: #000000;
+    --bg-surface: #09090B;
+    --bg-elevated: #141418;
+    --bg-glass: rgba(9, 9, 11, 0.94);
+    --text-primary: #FAFAFA;
+    --text-secondary: #D4D4D8;
+    --text-muted: #A1A1AA;
+    --border-subtle: #27272A;
+    --border-light: #27272A;
+    color-scheme: dark;
+}
+
+html.dark body,
+html.dark .app-container,
+html.dark .main-wrapper,
+html.dark .content-area {
+    background-image: none !important;
+    background-color: #000000 !important;
+    color: #FAFAFA !important;
+}
+
+/* 60% Dominant Elevated Surfaces -> Deep Obsidian #09090B on Pure #000000 Canvas */
+html.dark .sidebar,
+html.dark header,
+html.dark .topbar,
+html.dark .panel,
+html.dark .stat-card,
+html.dark .assessment-card,
+html.dark .schedule-item-card,
+html.dark .modal-content,
+html.dark .srnhs-modal-box,
+html.dark .bg-white {
+    background-image: none !important;
+    background-color: #09090B !important;
+    border-color: #27272A !important;
+    color: #FAFAFA !important;
+}
+
+html.dark .srnhs-modal-header {
+    background-color: #111115 !important;
+    border-bottom-color: #27272A !important;
+}
+
+/* Eliminate any remaining inline white/light backgrounds in Student, Teacher & Timetable views */
+html.dark [style*="background: #FFFFFF"],
+html.dark [style*="background:#FFFFFF"],
+html.dark [style*="background: rgb(255, 255, 255)"],
+html.dark [style*="background-color: rgb(255, 255, 255)"] {
+    background: #09090B !important;
+    border-color: #27272A !important;
+    color: #FAFAFA !important;
+}
+
+html.dark [style*="background: #F8FAFC"],
+html.dark [style*="background:#F8FAFC"],
+html.dark [style*="background: rgb(248, 250, 252)"],
+html.dark [style*="background-color: rgb(248, 250, 252)"],
+html.dark [style*="background: #F1F5F9"],
+html.dark [style*="background: rgb(241, 245, 249)"] {
+    background: #141418 !important;
+    border-color: #27272A !important;
+    color: #FAFAFA !important;
+}
+
+/* 30% Secondary Zinc Containers & Muted Wells -> #141418 / #18181B */
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/40,
+html.dark .bg-slate-50\/50,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/80,
+html.dark .bg-slate-50\/90,
+html.dark .bg-slate-100,
+html.dark .bg-slate-100\/80 {
+    background-color: #141418 !important;
+    border-color: #27272A !important;
+}
+
+html.dark .bg-slate-200,
+html.dark .badge-neutral {
+    background-color: #27272A !important;
+    border-color: #3F3F46 !important;
+    color: #E4E4E7 !important;
+}
+
+/* Typography Hierarchy in AMOLED Night Mode */
+html.dark .text-slate-900,
+html.dark .text-slate-800,
+html.dark .panel-title,
+html.dark .stat-value,
+html.dark .srnhs-modal-title {
+    color: #FAFAFA !important;
+}
+
+html.dark .text-slate-700,
+html.dark .text-slate-600 {
+    color: #D4D4D8 !important;
+}
+
+html.dark .text-slate-500,
+html.dark .text-slate-400,
+html.dark .panel-subtitle,
+html.dark .form-label {
+    color: #A1A1AA !important;
+}
+
+/* Structural Borders & Dividers */
+html.dark .border-slate-100,
+html.dark .border-slate-200,
+html.dark .border-slate-200\/60,
+html.dark .border-slate-200\/70,
+html.dark .border-slate-200\/80,
+html.dark .border-slate-200\/85,
+html.dark .border-slate-200\/90,
+html.dark .border-slate-300,
+html.dark .border-slate-300\/90 {
+    border-color: #27272A !important;
+}
+
+html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+    border-color: #27272A !important;
+}
+
+/* Tables & Faculty Gradebook in AMOLED Night Mode */
+html.dark .data-table th,
+html.dark .gradebook-table th,
+html.dark table thead tr {
+    background-color: #141418 !important;
+    color: #A1A1AA !important;
+    border-color: #27272A !important;
+}
+
+html.dark .data-table td,
+html.dark .gradebook-table td,
+html.dark table tbody tr {
+    background-color: #09090B !important;
+    border-color: #1F1F23 !important;
+    color: #E4E4E7 !important;
+}
+
+html.dark .gradebook-table-container {
+    border-color: #27272A !important;
+    background-color: #09090B !important;
+}
+
+html.dark .data-table tbody tr:hover,
+html.dark .gradebook-table tbody tr:hover,
+html.dark table tbody tr:hover {
+    background-color: #141418 !important;
+}
+
+/* Inputs, Selects, Gradebook Inputs & Search Bars */
+html.dark .form-input,
+html.dark .form-select,
+html.dark .form-control,
+html.dark .gradebook-input,
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark select,
+html.dark textarea {
+    background-color: #111115 !important;
+    border-color: #27272A !important;
+    color: #FAFAFA !important;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+    color: #71717A !important;
+}
+
+html.dark .form-input:focus,
+html.dark .form-select:focus,
+html.dark .form-control:focus,
+html.dark .gradebook-input:focus,
+html.dark input:focus,
+html.dark select:focus,
+html.dark textarea:focus {
+    background-color: #18181B !important;
+    border-color: #FAFAFA !important;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12) !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   10% HIGH-CONTRAST WHITE & ZINC BUTTONS & ACTIVE TABS (VERCEL / LINEAR STYLE)
+   Primary Buttons & Active Navigation Pills turn Crisp White (#FFFFFF) with Black (#09090B) Text
+   ═══════════════════════════════════════════════════════════════════════════ */
+html.dark .btn-primary,
+html.dark .btn-gold,
+html.dark .bg-emerald-600,
+html.dark .bg-emerald-700,
+html.dark .bg-blue-600,
+html.dark .bg-blue-700,
+html.dark button[style*="var(--royal-blue)"] {
+    background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
+    border-color: #FFFFFF !important;
+    color: #09090B !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5) !important;
+}
+
+html.dark .btn-primary:hover,
+html.dark .btn-gold:hover,
+html.dark .bg-emerald-600:hover,
+html.dark .hover\:bg-emerald-700:hover,
+html.dark .bg-blue-600:hover,
+html.dark .hover\:bg-blue-700:hover {
+    background: #E4E4E7 !important;
+    background-color: #E4E4E7 !important;
+    border-color: #E4E4E7 !important;
+    color: #09090B !important;
+}
+
+/* Ensure icons & text inside active Crisp White buttons/tabs are Deep Black (#09090B) */
+html.dark .btn-primary *,
+html.dark .btn-gold *,
+html.dark .bg-emerald-600 > span,
+html.dark .bg-emerald-600 > svg,
+html.dark .bg-emerald-600 .text-white,
+html.dark .bg-blue-600 > span,
+html.dark .bg-blue-600 > svg,
+html.dark .bg-blue-600 .text-white {
+    color: #09090B !important;
+}
+
+/* Badge inside active Crisp White button/tab */
+html.dark .bg-emerald-600 .bg-white\/20,
+html.dark .bg-blue-600 .bg-white\/20 {
+    background-color: #18181B !important;
+    color: #FAFAFA !important;
+}
+
+/* Secondary Buttons & Zinc Surface Tints in Night Mode */
+html.dark .sidebar-edge-toggle {
+    background-color: #FFFFFF !important;
+    border-color: #09090B !important;
+    color: #09090B !important;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.85) !important;
+}
+
+html.dark .sidebar-edge-toggle svg {
+    color: #09090B !important;
+}
+
+html.dark .sidebar-edge-toggle:hover {
+    background-color: #E4E4E7 !important;
+    border-color: #09090B !important;
+    color: #09090B !important;
+}
+
+html.dark .btn-secondary {
+    background-color: #18181B !important;
+    border-color: #27272A !important;
+    color: #FAFAFA !important;
+}
+
+html.dark .btn-secondary:hover {
+    background-color: #27272A !important;
+    border-color: #3F3F46 !important;
+    color: #FFFFFF !important;
+}
+
+html.dark .bg-blue-50,
+html.dark .bg-blue-50\/40,
+html.dark .bg-blue-50\/60,
+html.dark .bg-blue-50\/70,
+html.dark .bg-blue-50\/80,
+html.dark .bg-blue-50\/90,
+html.dark .bg-blue-100\/80,
+html.dark .badge-teal,
+html.dark .badge-info {
+    background-color: #18181B !important;
+    border-color: #2F2F35 !important;
+    color: #F4F4F5 !important;
+}
+
+html.dark .text-blue-700,
+html.dark .text-blue-600 {
+    color: #FAFAFA !important;
+}
+
+html.dark .hover\:bg-emerald-50:hover,
+html.dark .hover\:bg-emerald-50\/70:hover,
+html.dark .hover\:bg-emerald-50\/80:hover,
+html.dark .hover\:bg-blue-50:hover,
+html.dark .hover\:bg-blue-50\/70:hover,
+html.dark .hover\:bg-blue-50\/80:hover {
+    background-color: #1F1F24 !important;
+    color: #FFFFFF !important;
+}
+
+html.dark .hover\:bg-emerald-600:hover,
+html.dark .hover\:bg-blue-600:hover {
+    background-color: #FFFFFF !important;
+    border-color: #FFFFFF !important;
+    color: #09090B !important;
+}
+
+html.dark .hover\:bg-emerald-600:hover svg,
+html.dark .hover\:bg-emerald-600:hover span,
+html.dark .hover\:bg-blue-600:hover svg,
+html.dark .hover\:bg-blue-600:hover span {
+    color: #09090B !important;
+}
+
+html.dark .hover\:bg-slate-50:hover,
+html.dark .hover\:bg-slate-100:hover,
+html.dark .hover\:bg-slate-200:hover {
+    background-color: #18181B !important;
+    color: #FAFAFA !important;
+}
+
+/* Semantic Status Badges in AMOLED Mode */
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-100,
+html.dark .badge-success,
+html.dark .academic-badge-passed {
+    background-color: rgba(16, 185, 129, 0.14) !important;
+    border-color: rgba(16, 185, 129, 0.35) !important;
+    color: #34D399 !important;
+}
+
+html.dark .text-emerald-700,
+html.dark .text-emerald-800 {
+    color: #34D399 !important;
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/90,
+html.dark .bg-amber-100,
+html.dark .badge-warning,
+html.dark .badge-gold {
+    background-color: rgba(245, 158, 11, 0.14) !important;
+    border-color: rgba(245, 158, 11, 0.35) !important;
+    color: #FBBF24 !important;
+}
+
+html.dark .text-amber-700,
+html.dark .text-amber-800 {
+    color: #FBBF24 !important;
+}
+
+html.dark .bg-rose-50,
+html.dark .bg-rose-100,
+html.dark .bg-red-50,
+html.dark .badge-danger,
+html.dark .academic-badge-failed {
+    background-color: rgba(244, 63, 94, 0.15) !important;
+    border-color: rgba(244, 63, 94, 0.35) !important;
+    color: #FB7185 !important;
+}
+
+html.dark .text-rose-700,
+html.dark .text-red-700 {
+    color: #FB7185 !important;
+}
