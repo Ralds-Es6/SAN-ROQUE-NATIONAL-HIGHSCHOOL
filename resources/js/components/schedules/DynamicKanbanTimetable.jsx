@@ -295,7 +295,7 @@ export default function DynamicKanbanTimetable({
             });
         }
 
-        return activeOfferedSubjects;
+        return availableSubjects;
     }, [availableSubjects, isTeacherCentric, teacher, modalActiveClassroom]);
 
     // ─── STRICT RBAC ISOLATION FOR CLASSROOMS (When scheduling from Teacher View) ─
@@ -699,7 +699,7 @@ export default function DynamicKanbanTimetable({
                 submitting: false,
                 serverError: backendConflictMsg,
             }));
-            notify.error('Schedule Conflict / RBAC Block', backendConflictMsg);
+            notify.error('Schedule Conflict', backendConflictMsg);
         }
     };
 
@@ -728,7 +728,7 @@ export default function DynamicKanbanTimetable({
         : null;
 
     return (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 space-y-5">
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-6 space-y-5">
             {/* ── Top Header Bar ── */}
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-100">
                 <div>
@@ -743,7 +743,7 @@ export default function DynamicKanbanTimetable({
                         {isolationDeptLabel && (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
                                 <ShieldCheck size={11} />
-                                <span>RBAC Isolated: {isolationDeptLabel}</span>
+                                <span>{isolationDeptLabel}</span>
                             </span>
                         )}
                         <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">
@@ -753,8 +753,8 @@ export default function DynamicKanbanTimetable({
                     <p className="text-xs text-slate-500 mt-1 mb-0">
                         {subtitle ||
                             (editable
-                                ? 'Cards automatically sort top-to-bottom from earliest to latest time, enforce strict Grade/Department RBAC isolation, and cap faculty at 9 classes/day.'
-                                : 'Schedules are dynamically ordered top-to-bottom from earliest morning class to latest session.')}
+                                ? 'Sorted by time from morning to afternoon. Only qualified teachers and subjects for this grade level are shown.'
+                                : 'Sorted by time from morning to afternoon.')}
                     </p>
                 </div>
 
@@ -781,8 +781,8 @@ export default function DynamicKanbanTimetable({
                 </div>
             </div>
 
-            {/* ── 5-Column Kanban Timetable Board (Monday – Friday) ── */}
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+            {/* ── 5-Column Timetable Board (Monday – Friday) ── */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
                 {DAYS_OF_WEEK.map((day) => {
                     const daySlots = schedulesByDay[day] || [];
                     const isAtDailyCap = isTeacherCentric && daySlots.length >= maxDailyClasses;
@@ -995,13 +995,13 @@ export default function DynamicKanbanTimetable({
                     icon={Clock}
                     title={
                         modalState.mode === 'edit'
-                            ? 'Edit Schedule Time & Assignment'
-                            : 'Create Dynamic Class Schedule'
+                            ? 'Edit Class Schedule'
+                            : 'Add Class Schedule'
                     }
                     subtitle={
                         isTeacherCentric
-                            ? `${teacher?.name} • Admin Teacher Timetable Builder`
-                            : `${modalActiveClassroom?.name || 'Classroom'} • Grade ${modalActiveClassroom?.grade_level || ''} RBAC Isolated`
+                            ? `${teacher?.name} • Teaching Schedule`
+                            : `${modalActiveClassroom?.name || 'Classroom'} • Grade ${modalActiveClassroom?.grade_level || ''}`
                     }
                     footer={
                         <div className="flex items-center justify-end gap-2.5">
@@ -1040,7 +1040,7 @@ export default function DynamicKanbanTimetable({
                                         ? 'Scheduled Day (Click to Move Day)'
                                         : 'Select Day(s) of Week'}
                                 </label>
-                                <div className="grid grid-cols-5 gap-2">
+                                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                                     {DAYS_OF_WEEK.map((day) => {
                                         const isSelected = modalState.selectedDays.includes(day);
                                         const activeTId = Number(modalState.teacherId || teacher?.id || 0);
@@ -1081,7 +1081,7 @@ export default function DynamicKanbanTimetable({
                                     )}
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div>
                                         <span className="block text-[11px] font-semibold text-slate-500 mb-1">
                                             Start Time ({formatTime12h(modalState.startTime)})
@@ -1388,8 +1388,8 @@ export default function DynamicKanbanTimetable({
                                 (isTeacherCentric && isolatedClasses.length === 0)) && (
                                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
                                     {isTeacherCentric
-                                        ? 'Tip: Create a Classroom matching this teacher’s department/grade in "Classrooms & Enrollment" first so you can assign them class periods.'
-                                        : 'Tip: Register or authorize a Teacher for this department & subject in "Faculty RBAC & Directory" first so they appear in this isolated dropdown.'}
+                                        ? 'Tip: Create a Classroom for this department/grade in Classrooms / Sections first.'
+                                        : 'Tip: Add or assign a Teacher for this department and subject in Teachers first.'}
                                 </div>
                             )}
                     </form>

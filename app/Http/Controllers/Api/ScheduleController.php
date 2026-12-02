@@ -165,7 +165,7 @@ class ScheduleController extends Controller
                 return response()->json([
                     'success' => false,
                     'status' => 'conflict',
-                    'message' => "RBAC Grade Isolation Error: {$subjectModel->name} is not applicable to {$classModel->name} (Grade {$classModel->grade_level}).",
+                    'message' => "Role Grade Isolation Error: {$subjectModel->name} is not applicable to {$classModel->name} (Grade {$classModel->grade_level}).",
                 ], 422);
             }
 
@@ -192,7 +192,7 @@ class ScheduleController extends Controller
                 return response()->json([
                     'success' => false,
                     'status' => 'conflict',
-                    'message' => "RBAC Subject Authorization Error: {$teacherModel->name} is not authorized to handle {$subjectModel->name}. Add this subject to their Qualified Subjects in Faculty RBAC first.",
+                    'message' => "Role Subject Authorization Error: {$teacherModel->name} is not authorized to handle {$subjectModel->name}. Add this subject to their Qualified Subjects in Teacher Role first.",
                 ], 422);
             }
 
@@ -338,7 +338,7 @@ class ScheduleController extends Controller
                 return response()->json([
                     'success' => false,
                     'status' => 'conflict',
-                    'message' => "RBAC Grade Isolation Error: {$subjectModel->name} does not apply to {$classModel->name} (Grade {$classModel->grade_level}).",
+                    'message' => "Role Grade Isolation Error: {$subjectModel->name} does not apply to {$classModel->name} (Grade {$classModel->grade_level}).",
                 ], 422);
             }
 
@@ -365,7 +365,7 @@ class ScheduleController extends Controller
                 return response()->json([
                     'success' => false,
                     'status' => 'conflict',
-                    'message' => "RBAC Subject Authorization Error: {$teacherModel->name} is not authorized to handle {$subjectModel->name}.",
+                    'message' => "Role Subject Authorization Error: {$teacherModel->name} is not authorized to handle {$subjectModel->name}.",
                 ], 422);
             }
 

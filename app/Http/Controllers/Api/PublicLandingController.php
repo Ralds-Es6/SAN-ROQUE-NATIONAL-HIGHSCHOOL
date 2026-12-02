@@ -32,14 +32,15 @@ class PublicLandingController extends Controller
             ->with(['teachingLoads' => function ($q) {
                 $q->with('subject:id,code,name,weekly_hours');
             }])
-            ->get(['id', 'employee_id', 'name', 'position', 'specialization', 'max_weekly_hours']);
+            ->get(['id', 'uuid', 'employee_id', 'name', 'position', 'specialization', 'max_weekly_hours']);
 
         // Calculate assigned weekly hours for each teacher
         $teachersWithHours = $teachers->map(function ($t) {
             $assignedHours = $t->teachingLoads->sum(fn ($tl) => $tl->subject->weekly_hours ?? 0);
             return [
                 'id' => $t->id,
-                'employee_id' => $t->employee_id,
+                'uuid' => $t->uuid,
+                'employee_id' => $t->uuid ?: $t->employee_id,
                 'name' => $t->name,
                 'position' => $t->position,
                 'specialization' => $t->specialization,
@@ -50,7 +51,7 @@ class PublicLandingController extends Controller
         });
 
         // Schedules grouped by class
-        $schedules = Schedule::with(['teacher:id,name,position', 'subject:id,code,name,color', 'schoolClass:id,name,room'])
+        $schedules = Schedule::with(['teacher:id,uuid,name,position', 'subject:id,code,name,color', 'schoolClass:id,name,room'])
             ->orderByRaw("CASE day_of_week 
                 WHEN 'Monday' THEN 1 
                 WHEN 'Tuesday' THEN 2 
@@ -61,11 +62,8 @@ class PublicLandingController extends Controller
             ->orderBy('start_time')
             ->get();
 
-        // Sample public students for instant LRN lookup demo
-        $students = Student::with('schoolClass:id,name,room')
-            ->orderBy('name')
-            ->take(8)
-            ->get(['id', 'lrn', 'name', 'email', 'school_class_id']);
+        // Student records are not publicly exposed; students view their own schedule via authenticated Student Portal
+        $students = [];
 
         $totalClasses = $classes->count();
         $totalSchedules = $schedules->count();
@@ -130,43 +128,15 @@ class PublicLandingController extends Controller
     }
 
     /**
-     * Public LRN schedule lookup.
+     * Public student schedule lookup is disabled for RBAC privacy;
+     * students must sign in to view their own personal timetable.
      */
     public function lookupLrn(Request $request): JsonResponse
     {
-        $lrn = $request->query('lrn');
-        if (!$lrn) {
-            return response()->json(['success' => false, 'message' => 'LRN is required'], 422);
-        }
-
-        $student = Student::with('schoolClass')
-            ->where('lrn', $lrn)
-            ->first();
-
-        if (!$student) {
-            return response()->json([
-                'success' => false,
-                'message' => 'No student found with LRN ' . $lrn . '. Please verify your Learner Reference Number.'
-            ], 404);
-        }
-
-        $schedules = Schedule::with(['teacher:id,name', 'subject:id,code,name,color'])
-            ->where('school_class_id', $student->school_class_id)
-            ->orderByRaw("CASE day_of_week 
-                WHEN 'Monday' THEN 1 
-                WHEN 'Tuesday' THEN 2 
-                WHEN 'Wednesday' THEN 3 
-                WHEN 'Thursday' THEN 4 
-                WHEN 'Friday' THEN 5 
-                ELSE 6 END")
-            ->orderBy('start_time')
-            ->get();
-
         return response()->json([
-            'success' => true,
-            'student' => $student,
-            'class' => $student->schoolClass,
-            'schedules' => $schedules,
-        ]);
+            'success' => false,
+            'status' => 'forbidden',
+            'message' => 'Public student timetable lookup is disabled. Please sign in to the Student Portal to view your personal schedule.',
+        ], 403);
     }
 }

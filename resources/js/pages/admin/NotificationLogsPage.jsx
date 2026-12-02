@@ -125,7 +125,7 @@ export default function NotificationLogsPage({ notifications = [], loading }) {
                         ))}
                     </div>
 
-                    <div className="relative min-w-[280px]">
+                    <div className="relative w-full sm:w-auto sm:min-w-[260px]">
                         <Search
                             size={15}
                             className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"

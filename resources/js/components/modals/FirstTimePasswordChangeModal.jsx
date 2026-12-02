@@ -1,14 +1,8 @@
 import React, { useState } from 'react';
-import { 
-    ShieldCheck, 
-    Lock, 
-    KeyRound, 
-    CheckCircle2, 
-    AlertCircle,
-    ArrowRight
-} from 'lucide-react';
+import { KeyRound, AlertCircle, Loader2 } from 'lucide-react';
 import { srnhsApi } from '../../api/endpoints';
 import { notify } from '../notifications/notify';
+import StandardModal from './StandardModal';
 
 export default function FirstTimePasswordChangeModal({ isOpen, user, onSuccess }) {
     const [currentPassword, setCurrentPassword] = useState('');
@@ -48,15 +42,18 @@ export default function FirstTimePasswordChangeModal({ isOpen, user, onSuccess }
             });
 
             notify.saveSuccess(
-                'Password Established!',
-                'Your permanent private password is now active. Welcome to your San Roque National High School student timetable portal!'
+                'Password updated',
+                'Your permanent password is now active. Welcome to your San Roque National High School portal!'
             );
 
             if (onSuccess) {
                 onSuccess(res.user);
             }
         } catch (err) {
-            const serverMsg = err.response?.data?.message || err.response?.data?.errors?.current_password?.[0] || err.message;
+            const serverMsg =
+                err.response?.data?.message ||
+                err.response?.data?.errors?.current_password?.[0] ||
+                err.message;
             setError(serverMsg || 'Failed to update password. Please check your credentials.');
         } finally {
             setLoading(false);
@@ -64,186 +61,87 @@ export default function FirstTimePasswordChangeModal({ isOpen, user, onSuccess }
     };
 
     return (
-        <div 
-            style={{
-                position: 'fixed',
-                inset: 0,
-                backgroundColor: 'rgba(15, 23, 42, 0.85)',
-                backdropFilter: 'blur(8px)',
-                zIndex: 9999,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '1.25rem'
-            }}
-        >
-            <div 
-                style={{
-                    width: '100%',
-                    maxWidth: '480px',
-                    background: '#FFFFFF',
-                    borderRadius: '18px',
-                    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.45)',
-                    border: '1.5px solid #E2E8F0',
-                    overflow: 'hidden',
-                    animation: 'fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
-                }}
-            >
-                {/* Header Banner */}
-                <div 
-                    style={{
-                        padding: '1.5rem 1.75rem',
-                        background: 'linear-gradient(135deg, #00563F 0%, #003829 100%)',
-                        color: '#FFFFFF',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '14px'
-                    }}
+        <StandardModal
+            isOpen={isOpen}
+            disableClose={true}
+            closeOnBackdrop={false}
+            maxWidthClass="max-w-md"
+            zIndexClass="z-[9999]"
+            icon={KeyRound}
+            eyebrow="First login · Security requirement"
+            title="Set your permanent password"
+            subtitle="Replace your temporary password before accessing your timetable."
+            footer={
+                <button
+                    type="submit"
+                    form="first-time-pw-form"
+                    disabled={loading}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#059669] hover:bg-[#047857] disabled:opacity-60 text-white text-xs font-semibold border-0 cursor-pointer transition-colors"
                 >
-                    <div 
-                        style={{
-                            width: '46px',
-                            height: '46px',
-                            borderRadius: '12px',
-                            background: 'rgba(255, 255, 255, 0.15)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0
-                        }}
-                    >
-                        <KeyRound size={24} color="#A7F3D0" />
-                    </div>
-                    <div>
-                        <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#A7F3D0', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                            Security Requirement &bull; First Login
-                        </div>
-                        <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 800, color: '#FFFFFF' }}>
-                            Establish Permanent Password
-                        </h3>
-                    </div>
-                </div>
-
-                {/* Body Content */}
-                <div style={{ padding: '1.75rem' }}>
-                    <div 
-                        style={{
-                            padding: '0.85rem 1rem',
-                            background: '#F0FDF4',
-                            borderRadius: '10px',
-                            border: '1px solid #BBF7D0',
-                            color: '#166534',
-                            fontSize: '0.825rem',
-                            lineHeight: 1.45,
-                            marginBottom: '1.25rem'
-                        }}
-                    >
-                        <strong>Welcome, {user?.name || 'Student'}!</strong> Your account was provisioned by the school administrator with temporary credentials. To ensure your student record privacy, please create a new permanent password.
-                    </div>
-
-                    {error && (
-                        <div 
-                            style={{
-                                display: 'flex',
-                                alignItems: 'flex-start',
-                                gap: '10px',
-                                padding: '0.85rem 1rem',
-                                background: '#FEF2F2',
-                                borderRadius: '10px',
-                                border: '1px solid #FCA5A5',
-                                color: '#991B1B',
-                                fontSize: '0.825rem',
-                                marginBottom: '1.25rem'
-                            }}
-                        >
-                            <AlertCircle size={18} color="#DC2626" style={{ flexShrink: 0, marginTop: '2px' }} />
-                            <span>{error}</span>
-                        </div>
-                    )}
-
-                    <form onSubmit={handleSubmit}>
-                        <div className="form-group" style={{ marginBottom: '1rem' }}>
-                            <label className="form-label" style={{ fontSize: '0.825rem', fontWeight: 600, color: '#334155' }}>
-                                Current Temporary Password *
-                            </label>
-                            <div style={{ position: 'relative' }}>
-                                <Lock size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94A3B8' }} />
-                                <input
-                                    type="password"
-                                    className="form-input"
-                                    placeholder="Enter initial password provided by admin"
-                                    value={currentPassword}
-                                    onChange={(e) => setCurrentPassword(e.target.value)}
-                                    required
-                                    style={{ paddingLeft: '2.4rem' }}
-                                />
-                            </div>
-                        </div>
-
-                        <div className="form-group" style={{ marginBottom: '1rem' }}>
-                            <label className="form-label" style={{ fontSize: '0.825rem', fontWeight: 600, color: '#334155' }}>
-                                New Permanent Password *
-                            </label>
-                            <div style={{ position: 'relative' }}>
-                                <Lock size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94A3B8' }} />
-                                <input
-                                    type="password"
-                                    className="form-input"
-                                    placeholder="Minimum 8 characters"
-                                    value={newPassword}
-                                    onChange={(e) => setNewPassword(e.target.value)}
-                                    required
-                                    minLength={8}
-                                    style={{ paddingLeft: '2.4rem' }}
-                                />
-                            </div>
-                            <div style={{ fontSize: '0.725rem', color: '#64748B', marginTop: '4px' }}>
-                                Must be at least 8 characters and known only to you.
-                            </div>
-                        </div>
-
-                        <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                            <label className="form-label" style={{ fontSize: '0.825rem', fontWeight: 600, color: '#334155' }}>
-                                Confirm Permanent Password *
-                            </label>
-                            <div style={{ position: 'relative' }}>
-                                <Lock size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94A3B8' }} />
-                                <input
-                                    type="password"
-                                    className="form-input"
-                                    placeholder="Re-type new password"
-                                    value={confirmPassword}
-                                    onChange={(e) => setConfirmPassword(e.target.value)}
-                                    required
-                                    minLength={8}
-                                    style={{ paddingLeft: '2.4rem' }}
-                                />
-                            </div>
-                        </div>
-
-                        <button
-                            type="submit"
-                            className="btn btn-primary"
-                            style={{
-                                width: '100%',
-                                padding: '0.75rem',
-                                fontSize: '0.925rem',
-                                fontWeight: 700,
-                                background: '#00563F',
-                                borderColor: '#004B37',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '8px'
-                            }}
-                            disabled={loading}
-                        >
-                            {loading ? 'Securing Student Account...' : 'Set Password & Access Timetable'}
-                            <ArrowRight size={16} />
-                        </button>
-                    </form>
-                </div>
+                    {loading && <Loader2 size={14} className="animate-spin" />}
+                    <span>{loading ? 'Securing account...' : 'Set password & continue'}</span>
+                </button>
+            }
+        >
+            <div className="p-3.5 rounded-lg bg-[#EAF6F0] border border-emerald-200/80 text-xs text-emerald-950 leading-relaxed">
+                <strong>Welcome, {user?.name || 'Student'}.</strong> Your account was created with a temporary password. Create a private permanent password to continue.
             </div>
-        </div>
+
+            {error && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
+                    <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                </div>
+            )}
+
+            <form id="first-time-pw-form" onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Current temporary password *
+                    </label>
+                    <input
+                        type="password"
+                        required
+                        placeholder="Enter temporary password provided by admin"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                    />
+                </div>
+
+                <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        New permanent password *
+                    </label>
+                    <input
+                        type="password"
+                        required
+                        minLength={8}
+                        placeholder="Minimum 8 characters"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                    />
+                    <div className="text-[11px] text-slate-400 mt-1">
+                        Must be at least 8 characters and kept private.
+                    </div>
+                </div>
+
+                <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Confirm permanent password *
+                    </label>
+                    <input
+                        type="password"
+                        required
+                        minLength={8}
+                        placeholder="Re-type new password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                    />
+                </div>
+            </form>
+        </StandardModal>
     );
 }

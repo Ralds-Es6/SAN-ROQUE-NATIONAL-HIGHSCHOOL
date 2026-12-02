@@ -6,16 +6,16 @@ import {
     Eye,
     Edit3,
     Trash2,
-    Filter,
-    RotateCcw,
+    SlidersHorizontal,
     AlertTriangle,
     Award,
+    MoreHorizontal,
 } from 'lucide-react';
 import { srnhsApi } from '../../api/endpoints';
 import { notify } from '../../components/notifications/notify';
 import ConfirmationModal from '../../components/modals/ConfirmationModal';
 import StandardModal from '../../components/modals/StandardModal';
-import Pagination from '../../components/ui/Pagination';
+import SlideOverDrawer from '../../components/modals/SlideOverDrawer';
 import LoadingSpinner from '../../components/LoadingSpinner';
 
 const JHS_GRADES = [7, 8, 9, 10];
@@ -83,7 +83,7 @@ function formatGradeList(subject) {
     return sorted.map((g) => `Grade ${g}`).join(', ');
 }
 
-export default function SubjectsMasterlistPage({ allSubjects = [], onRefreshGlobalSubjects }) {
+export default function SubjectsMasterlistPage({ allSubjects = [], isSubAdmin = false, onRefreshGlobalSubjects }) {
     const [rows, setRows] = useState([]);
     const [meta, setMeta] = useState({ current_page: 1, last_page: 1, per_page: 10, total: 0 });
     const [filterOptions, setFilterOptions] = useState({
@@ -113,9 +113,50 @@ export default function SubjectsMasterlistPage({ allSubjects = [], onRefreshGlob
     const [fieldErrors, setFieldErrors] = useState({});
     const [submitting, setSubmitting] = useState(false);
 
-    // View & Delete Modals
+    // View & Delete Modals + Filters Drawer + Row Action Menu
     const [viewModal, setViewModal] = useState({ isOpen: false, subject: null, loading: false });
     const [deleteModal, setDeleteModal] = useState({ isOpen: false, subject: null, loading: false });
+    const [filtersDrawerOpen, setFiltersDrawerOpen] = useState(false);
+    const [openActionRowId, setOpenActionRowId] = useState(null);
+    const [draftFilters, setDraftFilters] = useState({
+        grade: '',
+        keyStage: '',
+        learningArea: '',
+        type: '',
+        track: '',
+        strand: '',
+    });
+
+    const activeFilterCount = [gradeFilter, keyStageFilter, learningAreaFilter, typeFilter, trackFilter, strandFilter].filter(Boolean).length;
+
+    const openFiltersDrawer = () => {
+        setDraftFilters({
+            grade: gradeFilter,
+            keyStage: keyStageFilter,
+            learningArea: learningAreaFilter,
+            type: typeFilter,
+            track: trackFilter,
+            strand: strandFilter,
+        });
+        setFiltersDrawerOpen(true);
+    };
+
+    const applyDrawerFilters = () => {
+        setGradeFilter(draftFilters.grade);
+        setKeyStageFilter(draftFilters.keyStage);
+        setLearningAreaFilter(draftFilters.learningArea);
+        setTypeFilter(draftFilters.type);
+        setTrackFilter(draftFilters.track);
+        setStrandFilter(draftFilters.strand);
+        setPage(1);
+        setFiltersDrawerOpen(false);
+    };
+
+    const resetDrawerFilters = () => {
+        setDraftFilters({ grade: '', keyStage: '', learningArea: '', type: '', track: '', strand: '' });
+        resetFilters();
+        setFiltersDrawerOpen(false);
+    };
 
     useEffect(() => {
         const t = setTimeout(() => {
@@ -355,305 +396,375 @@ export default function SubjectsMasterlistPage({ allSubjects = [], onRefreshGlob
     }, [allSubjects, prereqSearch, formModal.subject]);
 
     const formIsShs = formData.education_level === 'Senior High';
+    const startItem = meta.total === 0 ? 0 : (meta.current_page - 1) * (meta.per_page || 10) + 1;
+    const endItem = Math.min(meta.total, meta.current_page * (meta.per_page || 10));
 
     return (
-        <div className="space-y-6">
-            {/* ── Header Banner ── */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                <div>
-                    <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold uppercase tracking-wider mb-1.5">
-                        <BookOpen size={12} />
-                        <span>Academic Management &bull; DepEd Grades 7–12 Curriculum</span>
-                    </div>
-                    <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight m-0">
-                        Subject Management
-                    </h1>
-                    <p className="text-xs text-slate-500 mt-1 mb-0">
-                        Centralized DepEd MATATAG (Grades 7–10) and Senior High School (Grades 11–12) curriculum masterlist.
-                    </p>
+        <div className="space-y-5">
+            {/* ── Breadcrumb + Header ── */}
+            <div>
+                <div className="text-xs text-slate-400 font-medium mb-2">
+                    <span>Admin portal</span>
+                    <span className="mx-1.5">/</span>
+                    <span className="text-slate-600">Subjects</span>
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <h1 className="text-2xl font-bold text-slate-900 tracking-tight m-0">
+                            Subject catalog
+                        </h1>
+                        <p className="text-xs sm:text-sm text-slate-500 mt-1 mb-0">
+                            DepEd MATATAG and senior high curriculum &middot; {meta.total} subject{meta.total === 1 ? '' : 's'}
+                        </p>
+                    </div>
+
+                    {!isSubAdmin && (
                     <button
                         type="button"
                         onClick={openCreateModal}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer border-0"
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-semibold bg-[#059669] hover:bg-[#047857] text-white transition-colors cursor-pointer border-0 shrink-0 self-start sm:self-auto"
                     >
                         <Plus size={15} />
-                        <span>Add Subject</span>
+                        <span>Add subject</span>
                     </button>
+                    )}
                 </div>
             </div>
 
-            {/* ── Search & Filter Controls ── */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs space-y-4">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 uppercase tracking-wider">
-                        <Filter size={14} className="text-emerald-600" />
-                        <span>Refine Subject Masterlist</span>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] normal-case font-extrabold">
-                            {meta.total} subject{meta.total === 1 ? '' : 's'}
-                        </span>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={resetFilters}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 border-0 cursor-pointer transition-colors"
-                    >
-                        <RotateCcw size={13} />
-                        <span>Reset Filters</span>
-                    </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    <div className="relative">
+            {/* ── Search + Filters Toolbar ── */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 flex-1 max-w-xl">
+                    <div className="relative flex-1">
                         <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                         <input
                             type="text"
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Search subject name, code, or learning area..."
-                            className="w-full pl-9 pr-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
+                            placeholder="Search subject name or code"
+                            className="w-full pl-9 pr-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669] transition-colors"
                         />
                     </div>
 
-                    <select
-                        value={gradeFilter}
-                        onChange={(e) => {
-                            const val = e.target.value;
-                            setGradeFilter(val);
-                            if (val && Number(val) <= 10) {
-                                setTrackFilter('');
-                                setStrandFilter('');
-                            }
-                            setPage(1);
-                        }}
-                        className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
+                    <button
+                        type="button"
+                        onClick={openFiltersDrawer}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 cursor-pointer transition-colors shrink-0"
                     >
-                        <option value="">All Grade Levels (Grades 7–12)</option>
-                        {ALL_GRADES.map((g) => (
-                            <option key={g} value={g}>
-                                Grade {g} ({g <= 10 ? 'JHS · MATATAG' : 'SHS'})
-                            </option>
-                        ))}
-                    </select>
+                        <SlidersHorizontal size={13} className="text-slate-500" />
+                        <span>Filters</span>
+                        {activeFilterCount > 0 && (
+                            <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 text-[#059669] text-[10px] font-bold">
+                                {activeFilterCount}
+                            </span>
+                        )}
+                    </button>
+                </div>
 
-                    <select
-                        value={keyStageFilter}
-                        onChange={(e) => {
-                            const val = e.target.value;
-                            setKeyStageFilter(val);
-                            if (val === 'Key Stage 3') {
-                                setTrackFilter('');
-                                setStrandFilter('');
-                            }
-                            setPage(1);
-                        }}
-                        className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
-                    >
-                        <option value="">All Key Stages</option>
-                        {KEY_STAGES.map((ks) => (
-                            <option key={ks.value} value={ks.value}>{ks.label}</option>
-                        ))}
-                    </select>
-
-                    <select
-                        value={learningAreaFilter}
-                        onChange={(e) => { setLearningAreaFilter(e.target.value); setPage(1); }}
-                        className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
-                    >
-                        <option value="">All Learning Areas</option>
-                        {(filterOptions.learning_areas || []).map((la) => (
-                            <option key={la} value={la}>{la}</option>
-                        ))}
-                    </select>
-
-                    <select
-                        value={typeFilter}
-                        onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}
-                        className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
-                    >
-                        <option value="">All Subject Types</option>
-                        {(keyStageFilter === 'Key Stage 3' || (gradeFilter && Number(gradeFilter) <= 10)
-                            ? JHS_SUBJECT_TYPES
-                            : [...JHS_SUBJECT_TYPES, ...SHS_SUBJECT_TYPES.filter((t) => !JHS_SUBJECT_TYPES.includes(t))]
-                        ).map((st) => (
-                            <option key={st} value={st}>{st}</option>
-                        ))}
-                    </select>
-
-                    {(isShsFilterActive || (!keyStageFilter && !gradeFilter)) && (
-                        <div className="grid grid-cols-2 gap-2">
-                            <select
-                                value={trackFilter}
-                                onChange={(e) => { setTrackFilter(e.target.value); setPage(1); }}
-                                className="px-2.5 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
-                            >
-                                <option value="">SHS Track: All</option>
-                                {(filterOptions.tracks?.length ? filterOptions.tracks : SHS_TRACKS).map((t) => (
-                                    <option key={t} value={t}>{t}</option>
-                                ))}
-                            </select>
-
-                            <select
-                                value={strandFilter}
-                                onChange={(e) => { setStrandFilter(e.target.value); setPage(1); }}
-                                className="px-2.5 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
-                            >
-                                <option value="">Strand: All</option>
-                                {(filterOptions.strands?.length ? filterOptions.strands : SHS_STRANDS).map((st) => (
-                                    <option key={st} value={st}>{st}</option>
-                                ))}
-                            </select>
-                        </div>
-                    )}
+                <div className="text-xs font-medium text-slate-400 shrink-0">
+                    Grades 7–12
                 </div>
             </div>
 
-            {/* ── Paginated Subject Table (Section 5.C: Max 10 per page, no status column) ── */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+            {/* ── Clean Subject Catalog Table ── */}
+            <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
                 {loading ? (
                     <div className="p-12">
                         <LoadingSpinner text="Loading DepEd Grades 7–12 subjects..." />
                     </div>
                 ) : rows.length === 0 ? (
                     <div className="p-12 text-center">
-                        <BookOpen size={36} className="mx-auto text-emerald-300 mb-3" />
-                        <h3 className="text-base font-extrabold text-slate-900 m-0">No Subjects Matched</h3>
+                        <BookOpen size={30} className="mx-auto text-emerald-300 mb-2.5" />
+                        <h3 className="text-sm font-bold text-slate-900 m-0">No subjects matched</h3>
                         <p className="text-xs text-slate-500 mt-1 mb-4">
-                            Adjust your filters or click Add Subject to register a DepEd Grades 7–12 subject.
+                            Adjust your filters or click Add subject to register a DepEd Grades 7–12 subject.
                         </p>
                         <button
                             type="button"
                             onClick={resetFilters}
-                            className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white border-0 cursor-pointer"
+                            className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#059669] hover:bg-[#047857] text-white border-0 cursor-pointer"
                         >
-                            Reset Filters
+                            Reset filters
                         </button>
                     </div>
                 ) : (
-                    <>
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left border-collapse">
-                                <thead>
-                                    <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
-                                        <th className="py-3.5 px-4">Subject Code</th>
-                                        <th className="py-3.5 px-4">Subject Name</th>
-                                        <th className="py-3.5 px-4">Grade Level</th>
-                                        <th className="py-3.5 px-4">Key Stage</th>
-                                        <th className="py-3.5 px-4">Learning Area</th>
-                                        <th className="py-3.5 px-4">Subject Type</th>
-                                        <th className="py-3.5 px-4 text-right">Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100 text-xs">
-                                    {rows.map((subj) => {
-                                        const isShs = subj.education_level === 'Senior High' || Number(subj.grade_level) >= 11;
-                                        const keyStageLabel = subj.key_stage || (isShs ? 'Key Stage 4' : 'Key Stage 3');
-                                        const currClass = CURRICULUM_BADGES[subj.curriculum_version] || 'bg-slate-100 text-slate-700 border-slate-200';
-                                        const shsTrackStrand = [subj.track, subj.strand || subj.cluster].filter(Boolean).join(' · ');
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                                <tr className="border-b border-slate-200/80 bg-slate-50/70 text-[10.5px] font-semibold text-slate-500 uppercase tracking-wider">
+                                    <th className="py-3 px-4">CODE</th>
+                                    <th className="py-3 px-4">SUBJECT</th>
+                                    <th className="py-3 px-4">GRADE LEVEL</th>
+                                    <th className="py-3 px-4">KEY STAGE</th>
+                                    <th className="py-3 px-4">TYPE</th>
+                                    <th className="py-3 px-4 text-right w-16" />
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {rows.map((subj) => {
+                                    const isShs = subj.education_level === 'Senior High' || Number(subj.grade_level) >= 11;
+                                    const keyStageLabel = subj.key_stage || (isShs ? 'Key Stage 4' : 'Key Stage 3');
+                                    const isMenuOpen = openActionRowId === subj.id;
 
-                                        return (
-                                            <tr key={subj.id} className="hover:bg-slate-50/70 transition-colors">
-                                                <td className="py-3.5 px-4 align-top">
-                                                    <div className="font-mono font-extrabold text-slate-900 whitespace-nowrap">
-                                                        {subj.code || '—'}
-                                                    </div>
-                                                </td>
+                                    return (
+                                        <tr key={subj.id} className="hover:bg-slate-50/60 transition-colors">
+                                            <td className="py-3.5 px-4 font-mono text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                                                {subj.code || '—'}
+                                            </td>
 
-                                                <td className="py-3.5 px-4 align-top min-w-[230px]">
-                                                    <div className="font-bold text-slate-900 leading-snug">
-                                                        {subj.name}
-                                                    </div>
-                                                    <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${currClass}`}>
-                                                            {subj.curriculum_version}
-                                                        </span>
-                                                        {subj.nc_equivalent && (
-                                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
-                                                                <Award size={10} />
-                                                                <span>{subj.nc_equivalent}</span>
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </td>
+                                            <td className="py-3.5 px-4 min-w-[200px]">
+                                                <div className="font-semibold text-slate-900 leading-snug">
+                                                    {subj.name}
+                                                </div>
+                                                <div className="text-[10px] font-semibold uppercase tracking-wide text-[#059669] mt-0.5">
+                                                    {subj.curriculum_version || (isShs ? 'Strengthened SHS' : 'MATATAG')}
+                                                </div>
+                                            </td>
 
-                                                <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                                                    <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                                        {formatGradeList(subj)}
-                                                    </span>
-                                                </td>
+                                            <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
+                                                {formatGradeList(subj)}
+                                            </td>
 
-                                                <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                                                    <div className="font-bold text-slate-800">{keyStageLabel}</div>
-                                                    <div className="text-[11px] text-slate-400">
-                                                        {isShs ? 'Senior High (SHS)' : 'Junior High (JHS)'}
-                                                    </div>
-                                                </td>
+                                            <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
+                                                {keyStageLabel}
+                                            </td>
 
-                                                <td className="py-3.5 px-4 align-top max-w-[190px] text-slate-700 font-semibold">
-                                                    <span className="line-clamp-2">
-                                                        {subj.learning_area || subj.cluster || subj.name}
-                                                    </span>
-                                                </td>
+                                            <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
+                                                {subj.subject_type || 'Learning area'}
+                                            </td>
 
-                                                <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                                                    <div className="font-bold text-slate-800">
-                                                        {subj.subject_type || 'Learning Area'}
-                                                    </div>
-                                                    {isShs && shsTrackStrand && (
-                                                        <div className="text-[11px] text-teal-700 font-semibold mt-0.5">
-                                                            {shsTrackStrand}
-                                                        </div>
-                                                    )}
-                                                </td>
+                                            <td className="py-3.5 px-4 text-right whitespace-nowrap relative">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setOpenActionRowId(isMenuOpen ? null : subj.id)}
+                                                    aria-label="Subject actions"
+                                                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 bg-transparent border-0 cursor-pointer"
+                                                >
+                                                    <MoreHorizontal size={16} />
+                                                </button>
 
-                                                <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
-                                                    <div className="inline-flex items-center gap-1">
+                                                {isMenuOpen && (
+                                                    <div className="absolute right-4 top-10 w-40 bg-white border border-slate-200 rounded-xl shadow-lg p-1 z-30 text-left">
                                                         <button
                                                             type="button"
-                                                            onClick={() => openViewModal(subj)}
-                                                            title="View subject details"
-                                                            className="p-1.5 rounded-lg text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 border-0 bg-transparent cursor-pointer transition-colors"
+                                                            onClick={() => {
+                                                                setOpenActionRowId(null);
+                                                                openViewModal(subj);
+                                                            }}
+                                                            className="flex items-center gap-2 w-full px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg bg-transparent border-0 cursor-pointer"
                                                         >
-                                                            <Eye size={15} />
+                                                            <Eye size={13} className="text-slate-400" />
+                                                            <span>View details</span>
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            onClick={() => openEditModal(subj)}
-                                                            title="Edit subject"
-                                                            className="p-1.5 rounded-lg text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 border-0 bg-transparent cursor-pointer transition-colors"
+                                                            onClick={() => {
+                                                                setOpenActionRowId(null);
+                                                                openEditModal(subj);
+                                                            }}
+                                                            className="flex items-center gap-2 w-full px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg bg-transparent border-0 cursor-pointer"
                                                         >
-                                                            <Edit3 size={15} />
+                                                            <Edit3 size={13} className="text-slate-400" />
+                                                            <span>Edit subject</span>
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            onClick={() => requestDeleteSubject(subj)}
-                                                            title="Delete subject"
-                                                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 border-0 bg-transparent cursor-pointer transition-colors"
+                                                            onClick={() => {
+                                                                setOpenActionRowId(null);
+                                                                requestDeleteSubject(subj);
+                                                            }}
+                                                            className="flex items-center gap-2 w-full px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg bg-transparent border-0 cursor-pointer"
                                                         >
-                                                            <Trash2 size={15} />
+                                                            <Trash2 size={13} />
+                                                            <span>Delete</span>
                                                         </button>
                                                     </div>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-
-                        <div className="p-4 border-t border-slate-100">
-                            <Pagination
-                                currentPage={meta.current_page}
-                                totalItems={meta.total}
-                                pageSize={meta.per_page || 10}
-                                onPageChange={(p) => setPage(p)}
-                            />
-                        </div>
-                    </>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
                 )}
             </div>
+
+            {/* ── Clean Footer Pagination (Matches Figma) ── */}
+            {!loading && meta.total > 0 && (
+                <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="text-slate-400">
+                        Showing {startItem}–{endItem} of {meta.total} subjects
+                    </span>
+
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            disabled={meta.current_page <= 1}
+                            onClick={() => setPage((p) => Math.max(1, p - 1))}
+                            className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 disabled:opacity-45 text-slate-700 border border-slate-200 font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+                        >
+                            Previous
+                        </button>
+                        <button
+                            type="button"
+                            disabled={meta.current_page >= meta.last_page}
+                            onClick={() => setPage((p) => Math.min(meta.last_page, p + 1))}
+                            className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 disabled:opacity-45 text-slate-700 border border-slate-200 font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+                        >
+                            Next
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* ── Right-Side Subject Filters Drawer (Exact Figma) ── */}
+            <SlideOverDrawer
+                isOpen={filtersDrawerOpen}
+                onClose={() => setFiltersDrawerOpen(false)}
+                title="Subject filters"
+                subtitle="Refine the catalog without leaving your place."
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            onClick={resetDrawerFilters}
+                            className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer transition-colors"
+                        >
+                            Reset filters
+                        </button>
+                        <button
+                            type="button"
+                            onClick={applyDrawerFilters}
+                            className="px-5 py-2 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold border-0 cursor-pointer transition-colors"
+                        >
+                            Apply filters
+                        </button>
+                    </>
+                }
+            >
+                <div className="space-y-4">
+                    <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Grade level
+                        </label>
+                        <select
+                            value={draftFilters.grade}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setDraftFilters((prev) => ({
+                                    ...prev,
+                                    grade: val,
+                                    track: val && Number(val) <= 10 ? '' : prev.track,
+                                    strand: val && Number(val) <= 10 ? '' : prev.strand,
+                                }));
+                            }}
+                            className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                        >
+                            <option value="">All grade levels</option>
+                            {ALL_GRADES.map((g) => (
+                                <option key={g} value={g}>
+                                    Grade {g} ({g <= 10 ? 'JHS · MATATAG' : 'SHS'})
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Key stage
+                        </label>
+                        <select
+                            value={draftFilters.keyStage}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setDraftFilters((prev) => ({
+                                    ...prev,
+                                    keyStage: val,
+                                    track: val === 'Key Stage 3' ? '' : prev.track,
+                                    strand: val === 'Key Stage 3' ? '' : prev.strand,
+                                }));
+                            }}
+                            className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                        >
+                            <option value="">All key stages</option>
+                            {KEY_STAGES.map((ks) => (
+                                <option key={ks.value} value={ks.value}>{ks.label}</option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Learning area
+                        </label>
+                        <select
+                            value={draftFilters.learningArea}
+                            onChange={(e) => setDraftFilters((prev) => ({ ...prev, learningArea: e.target.value }))}
+                            className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                        >
+                            <option value="">All learning areas</option>
+                            {(filterOptions.learning_areas || []).map((la) => (
+                                <option key={la} value={la}>{la}</option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Subject type
+                        </label>
+                        <select
+                            value={draftFilters.type}
+                            onChange={(e) => setDraftFilters((prev) => ({ ...prev, type: e.target.value }))}
+                            className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                        >
+                            <option value="">All subject types</option>
+                            {[...JHS_SUBJECT_TYPES, ...SHS_SUBJECT_TYPES.filter((t) => !JHS_SUBJECT_TYPES.includes(t))].map((st) => (
+                                <option key={st} value={st}>{st}</option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div className="pt-4 border-t border-slate-200/80 space-y-4">
+                        <div className="text-xs font-bold text-slate-900">
+                            Senior high curriculum
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Track
+                            </label>
+                            <select
+                                value={draftFilters.track}
+                                onChange={(e) => setDraftFilters((prev) => ({ ...prev, track: e.target.value }))}
+                                className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                            >
+                                <option value="">All tracks</option>
+                                {(filterOptions.tracks?.length ? filterOptions.tracks : SHS_TRACKS).map((t) => (
+                                    <option key={t} value={t}>{t}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Strand
+                            </label>
+                            <select
+                                value={draftFilters.strand}
+                                onChange={(e) => setDraftFilters((prev) => ({ ...prev, strand: e.target.value }))}
+                                className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                            >
+                                <option value="">All strands</option>
+                                {(filterOptions.strands?.length ? filterOptions.strands : SHS_STRANDS).map((st) => (
+                                    <option key={st} value={st}>{st}</option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </SlideOverDrawer>
 
             {/* ── Delete Subject Confirmation Modal (Section 4.C) ── */}
             <ConfirmationModal
@@ -667,22 +778,23 @@ export default function SubjectsMasterlistPage({ allSubjects = [], onRefreshGlob
                 isLoading={deleteModal.loading}
             />
 
-            {/* ── Add / Edit Subject Standard Modal (Section 4.A & 4.B) ── */}
+            {/* ── Add / Edit Subject Slide-Over Drawer (Matches Figma Drawer Hierarchy) ── */}
             <StandardModal
                 isOpen={formModal.isOpen}
                 onClose={() => !submitting && setFormModal({ isOpen: false, mode: 'create', subject: null })}
                 disableClose={submitting}
-                title={formModal.mode === 'create' ? 'Add DepEd Subject (Grades 7–12)' : `Edit Subject — ${formModal.subject?.code || formModal.subject?.name}`}
-                subtitle={formIsShs ? 'Key Stage 4 · Senior High School (Grades 11–12)' : 'Key Stage 3 · Junior High School MATATAG Curriculum (Grades 7–10)'}
+                eyebrow="Subject catalog"
+                title={formModal.mode === 'create' ? 'Add subject' : `Edit ${formModal.subject?.code || formModal.subject?.name}`}
+                subtitle={formIsShs ? 'Key Stage 4 · Senior high school (Grades 11–12)' : 'Key Stage 3 · Junior high school MATATAG (Grades 7–10)'}
                 icon={BookOpen}
-                maxWidthClass="max-w-3xl"
+                maxWidthClass="max-w-lg"
                 footer={(
-                    <div className="flex items-center justify-end gap-2.5">
+                    <>
                         <button
                             type="button"
                             disabled={submitting}
                             onClick={() => setFormModal({ isOpen: false, mode: 'create', subject: null })}
-                            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 border-0 cursor-pointer disabled:opacity-50"
+                            className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                         >
                             Cancel
                         </button>
@@ -690,129 +802,146 @@ export default function SubjectsMasterlistPage({ allSubjects = [], onRefreshGlob
                             type="submit"
                             form="subjectMasterlistForm"
                             disabled={submitting}
-                            className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white border-0 cursor-pointer disabled:opacity-50"
+                            className="px-5 py-2 rounded-lg text-xs font-semibold bg-[#059669] hover:bg-[#047857] text-white border-0 cursor-pointer disabled:opacity-50"
                         >
-                            {submitting ? 'Saving Subject...' : formModal.mode === 'create' ? 'Add Subject' : 'Save Changes'}
+                            {submitting ? 'Saving...' : formModal.mode === 'create' ? 'Add subject' : 'Save changes'}
                         </button>
-                    </div>
+                    </>
                 )}
             >
                 <form id="subjectMasterlistForm" onSubmit={handleSaveForm} className="space-y-5">
                     {formError && (
-                        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-start gap-2">
-                            <AlertTriangle size={16} className="text-rose-600 shrink-0 mt-0.5" />
+                        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
+                            <AlertTriangle size={15} className="text-red-600 shrink-0 mt-0.5" />
                             <span>{formError}</span>
                         </div>
                     )}
 
-                    {/* 1. Education Level & Key Stage (Distinguishes JHS MATATAG vs SHS) */}
-                    <div>
-                        <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-2.5">
-                            1. Key Stage &amp; Grade Scope (Grades 7–12 Only)
-                        </h4>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+                    {/* 1. Key Stage & Grade Scope */}
+                    <div className="space-y-3">
+                        <div className="text-xs font-bold text-slate-900">Key stage &amp; grade scope</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             <button
                                 type="button"
                                 onClick={() => handleStageSwitchInForm('Junior High')}
-                                className={`p-3.5 rounded-xl border-2 text-left cursor-pointer transition-all ${
+                                className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
                                     !formIsShs
-                                        ? 'border-emerald-600 bg-emerald-50/60'
+                                        ? 'border-[#059669] bg-[#EAF6F0]'
                                         : 'border-slate-200 bg-white hover:border-slate-300'
                                 }`}
                             >
-                                <div className="text-xs font-extrabold text-emerald-800">
-                                    Junior High School (Key Stage 3)
+                                <div className="text-xs font-semibold text-slate-900">
+                                    Junior high (Key Stage 3)
                                 </div>
-                                <div className="text-[11px] text-slate-600 mt-0.5">
-                                    Grades 7–10 &bull; DepEd MATATAG Curriculum
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                    Grades 7–10 &middot; MATATAG
                                 </div>
                             </button>
 
                             <button
                                 type="button"
                                 onClick={() => handleStageSwitchInForm('Senior High')}
-                                className={`p-3.5 rounded-xl border-2 text-left cursor-pointer transition-all ${
+                                className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
                                     formIsShs
-                                        ? 'border-teal-600 bg-teal-50/60'
+                                        ? 'border-[#059669] bg-[#EAF6F0]'
                                         : 'border-slate-200 bg-white hover:border-slate-300'
                                 }`}
                             >
-                                <div className="text-xs font-extrabold text-teal-800">
-                                    Senior High School (Key Stage 4)
+                                <div className="text-xs font-semibold text-slate-900">
+                                    Senior high (Key Stage 4)
                                 </div>
-                                <div className="text-[11px] text-slate-600 mt-0.5">
-                                    Grades 11–12 &bull; Official DepEd SHS Curriculum
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                    Grades 11–12 &middot; DepEd SHS
                                 </div>
                             </button>
                         </div>
 
-                        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                            <div>
-                                <span className="block text-xs font-bold text-slate-700 mb-2">
-                                    Applicable Grade Levels *
-                                </span>
-                                <div className="flex flex-wrap gap-2">
-                                    {(formIsShs ? SHS_GRADES : JHS_GRADES).map((g) => {
-                                        const selected = formData.grade_levels.includes(g);
-                                        return (
-                                            <button
-                                                key={g}
-                                                type="button"
-                                                onClick={() => handleToggleFormGrade(g)}
-                                                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
-                                                    selected
-                                                        ? 'bg-emerald-600 text-white border-emerald-600'
-                                                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-                                                }`}
-                                            >
-                                                Grade {g}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                                {fieldErrors.grade_levels?.[0] && (
-                                    <p className="text-[11px] font-semibold text-rose-600 mt-1.5 mb-0">{fieldErrors.grade_levels[0]}</p>
-                                )}
+                        <div className="pt-1">
+                            <span className="block text-xs font-semibold text-slate-700 mb-2">
+                                Applicable grade levels *
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                                {(formIsShs ? SHS_GRADES : JHS_GRADES).map((g) => {
+                                    const selected = formData.grade_levels.includes(g);
+                                    return (
+                                        <button
+                                            key={g}
+                                            type="button"
+                                            onClick={() => handleToggleFormGrade(g)}
+                                            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                                                selected
+                                                    ? 'bg-[#059669] text-white border-[#059669]'
+                                                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                                            }`}
+                                        >
+                                            Grade {g}
+                                        </button>
+                                    );
+                                })}
                             </div>
-
-                            {formIsShs && formData.grade_levels.some((g) => g >= 11) && (
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
-                                    {formData.grade_levels.filter((g) => g >= 11).map((g) => (
-                                        <div key={g} className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-slate-200">
-                                            <span className="text-xs font-bold text-slate-700">Grade {g} Semester:</span>
-                                            <select
-                                                value={formData.semesters_by_grade[g] || ''}
-                                                onChange={(e) =>
-                                                    setFormData((prev) => ({
-                                                        ...prev,
-                                                        semesters_by_grade: {
-                                                            ...prev.semesters_by_grade,
-                                                            [g]: e.target.value,
-                                                        },
-                                                    }))
-                                                }
-                                                className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2 py-1"
-                                            >
-                                                <option value="">Full Year / Both</option>
-                                                <option value="1st Semester">1st Semester</option>
-                                                <option value="2nd Semester">2nd Semester</option>
-                                            </select>
-                                        </div>
-                                    ))}
-                                </div>
+                            {fieldErrors.grade_levels?.[0] && (
+                                <p className="text-[11px] font-medium text-red-600 mt-1.5 mb-0">{fieldErrors.grade_levels[0]}</p>
                             )}
                         </div>
+
+                        {formIsShs && formData.grade_levels.some((g) => g >= 11) && (
+                            <div className="space-y-2 pt-2">
+                                {formData.grade_levels.filter((g) => g >= 11).map((g) => (
+                                    <div key={g} className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200">
+                                        <span className="text-xs font-semibold text-slate-700">Grade {g} semester</span>
+                                        <select
+                                            value={formData.semesters_by_grade[g] || ''}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    semesters_by_grade: {
+                                                        ...prev.semesters_by_grade,
+                                                        [g]: e.target.value,
+                                                    },
+                                                }))
+                                            }
+                                            className="text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1"
+                                        >
+                                            <option value="">Full year / both</option>
+                                            <option value="1st Semester">1st Semester</option>
+                                            <option value="2nd Semester">2nd Semester</option>
+                                        </select>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
-                    {/* 2. Subject Information */}
-                    <div>
-                        <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-3">
-                            2. Subject Details
-                        </h4>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    {/* 2. Subject Details (Clean Stacked Hierarchy) */}
+                    <div className="pt-4 border-t border-slate-100 space-y-4">
+                        <div className="text-xs font-bold text-slate-900">Subject details</div>
+
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Subject name *
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={formData.name}
+                                onChange={(e) => {
+                                    setFormData({ ...formData, name: e.target.value });
+                                    if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: null }));
+                                }}
+                                placeholder="Official DepEd subject name"
+                                className={`w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border rounded-lg outline-none focus:border-[#059669] ${
+                                    fieldErrors.name ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
+                                }`}
+                            />
+                            {fieldErrors.name?.[0] && (
+                                <p className="text-[11px] font-medium text-red-600 mt-1 mb-0">{fieldErrors.name[0]}</p>
+                            )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
                             <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Subject Code (Optional)
+                                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Subject code (optional)
                                 </label>
                                 <input
                                     type="text"
@@ -822,76 +951,18 @@ export default function SubjectsMasterlistPage({ allSubjects = [], onRefreshGlob
                                         if (fieldErrors.code) setFieldErrors((p) => ({ ...p, code: null }));
                                     }}
                                     placeholder={formIsShs ? 'e.g. SSHS-CORE-006' : 'e.g. JHS-TLE-ICT'}
-                                    className={`w-full px-3.5 py-2 text-xs font-mono bg-slate-50 border rounded-xl outline-none focus:bg-white focus:border-emerald-600 ${
-                                        fieldErrors.code ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200'
+                                    className={`w-full px-3.5 py-2.5 text-xs font-mono text-slate-900 bg-white border rounded-lg outline-none focus:border-[#059669] ${
+                                        fieldErrors.code ? 'border-red-400 bg-red-50/40' : 'border-slate-200'
                                     }`}
                                 />
                                 {fieldErrors.code?.[0] && (
-                                    <p className="text-[11px] font-semibold text-rose-600 mt-1 mb-0">{fieldErrors.code[0]}</p>
+                                    <p className="text-[11px] font-medium text-red-600 mt-1 mb-0">{fieldErrors.code[0]}</p>
                                 )}
                             </div>
-                            <div className="sm:col-span-2">
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Subject Name *
-                                </label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={formData.name}
-                                    onChange={(e) => {
-                                        setFormData({ ...formData, name: e.target.value });
-                                        if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: null }));
-                                    }}
-                                    placeholder="Official DepEd subject name"
-                                    className={`w-full px-3.5 py-2 text-xs font-medium bg-slate-50 border rounded-xl outline-none focus:bg-white focus:border-emerald-600 ${
-                                        fieldErrors.name ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200'
-                                    }`}
-                                />
-                                {fieldErrors.name?.[0] && (
-                                    <p className="text-[11px] font-semibold text-rose-600 mt-1 mb-0">{fieldErrors.name[0]}</p>
-                                )}
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-3">
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Learning Area *
-                                </label>
-                                <input
-                                    type="text"
-                                    required
-                                    list="deped-learning-areas"
-                                    value={formData.learning_area}
-                                    onChange={(e) => setFormData({ ...formData, learning_area: e.target.value })}
-                                    placeholder={formIsShs ? 'e.g. STEM or Core' : 'e.g. Mathematics'}
-                                    className="w-full px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                                />
-                                <datalist id="deped-learning-areas">
-                                    {JHS_LEARNING_AREAS.map((la) => (
-                                        <option key={la} value={la} />
-                                    ))}
-                                </datalist>
-                            </div>
 
                             <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Subject Type *
-                                </label>
-                                <select
-                                    value={formData.subject_type}
-                                    onChange={(e) => setFormData({ ...formData, subject_type: e.target.value })}
-                                    className="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                                >
-                                    {(formIsShs ? SHS_SUBJECT_TYPES : JHS_SUBJECT_TYPES).map((st) => (
-                                        <option key={st} value={st}>{st}</option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Weekly Hours
+                                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Weekly hours
                                 </label>
                                 <input
                                     type="number"
@@ -899,21 +970,56 @@ export default function SubjectsMasterlistPage({ allSubjects = [], onRefreshGlob
                                     max={12}
                                     value={formData.weekly_hours}
                                     onChange={(e) => setFormData({ ...formData, weekly_hours: e.target.value })}
-                                    className="w-full px-3.5 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
+                                    className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
                                 />
                             </div>
                         </div>
 
-                        <div className="mt-3">
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Subject Description (Optional)
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Learning area *
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                list="deped-learning-areas"
+                                value={formData.learning_area}
+                                onChange={(e) => setFormData({ ...formData, learning_area: e.target.value })}
+                                placeholder={formIsShs ? 'e.g. STEM or Core' : 'e.g. Mathematics'}
+                                className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                            />
+                            <datalist id="deped-learning-areas">
+                                {JHS_LEARNING_AREAS.map((la) => (
+                                    <option key={la} value={la} />
+                                ))}
+                            </datalist>
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Subject type *
+                            </label>
+                            <select
+                                value={formData.subject_type}
+                                onChange={(e) => setFormData({ ...formData, subject_type: e.target.value })}
+                                className="w-full px-3 py-2.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                            >
+                                {(formIsShs ? SHS_SUBJECT_TYPES : JHS_SUBJECT_TYPES).map((st) => (
+                                    <option key={st} value={st}>{st}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Description (optional)
                             </label>
                             <textarea
                                 rows={2}
                                 value={formData.description}
                                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                                 placeholder="Curriculum notes or competencies..."
-                                className="w-full px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
+                                className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
                             />
                         </div>
                     </div>

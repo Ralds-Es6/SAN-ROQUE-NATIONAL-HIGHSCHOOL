@@ -31,8 +31,14 @@ import {
     FileCheck2,
     Eye,
     EyeOff,
+    Trash2,
+    MoreHorizontal,
 } from 'lucide-react';
+import { srnhsApi } from '../../api/endpoints';
 import DynamicKanbanTimetable, { subjectAppliesToGrade } from '../../components/schedules/DynamicKanbanTimetable';
+import WeeklyTimetableGrid from '../../components/schedules/WeeklyTimetableGrid';
+import AddTeacherWizard from '../../components/teachers/AddTeacherWizard';
+import ManageTeacherWorkspace from '../../components/teachers/ManageTeacherWorkspace';
 import StandardModal from '../../components/modals/StandardModal';
 import Pagination from '../../components/ui/Pagination';
 import { notify } from '../../components/notifications/notify';
@@ -125,14 +131,33 @@ const getDailyClassCounts = (teacherId, allSchedules = []) => {
     return counts;
 };
 
+const getDailyTeachingHours = (teacherId, allSchedules = []) => {
+    const hours = { Monday: 0, Tuesday: 0, Wednesday: 0, Thursday: 0, Friday: 0 };
+    (allSchedules || []).forEach((s) => {
+        if (Number(s.teacher_id) !== Number(teacherId) || hours[s.day_of_week] === undefined) return;
+        const startParts = String(s.start_time || '').trim().slice(0, 5).split(':').map(Number);
+        const endParts = String(s.end_time || '').trim().slice(0, 5).split(':').map(Number);
+        if (startParts.length >= 2 && endParts.length >= 2) {
+            const startMins = startParts[0] * 60 + startParts[1];
+            const endMins = endParts[0] * 60 + endParts[1];
+            if (endMins > startMins) {
+                hours[s.day_of_week] = Math.round((hours[s.day_of_week] + (endMins - startMins) / 60) * 100) / 100;
+            }
+        }
+    });
+    return hours;
+};
+
 export default function TeacherManagement({
     teachers = [],
     classes = [],
     subjects = [],
     schedules = [],
     loading = false,
+    isSubAdmin = false,
     initialView = 'directory',
     onSaveTeacher,
+    onDeleteTeacher,
     onRefresh,
 }) {
     // Top-level mode: 'directory' (cards + timetable) | 'rbac' (RBAC matrix) | 'logs' (audit trail)
@@ -160,7 +185,10 @@ export default function TeacherManagement({
     // Clipboard feedback
     const [copiedKey, setCopiedKey] = useState(null);
 
-    // Create / Edit Modal state
+    // Create / Edit Modal & 4-Step Add Wizard state
+    const [isAddWizardOpen, setIsAddWizardOpen] = useState(false);
+    const [showTeacherFilters, setShowTeacherFilters] = useState(false);
+    const [openTeacherMenuId, setOpenTeacherMenuId] = useState(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingTeacher, setEditingTeacher] = useState(null);
     const [saving, setSaving] = useState(false);
@@ -252,9 +280,10 @@ export default function TeacherManagement({
                 const q = searchQuery.toLowerCase();
                 const matchName = (t.name || '').toLowerCase().includes(q);
                 const matchId = (t.employee_id || '').toLowerCase().includes(q);
+                const matchUuid = (t.uuid || '').toLowerCase().includes(q);
                 const matchSpec = (t.specialization || '').toLowerCase().includes(q);
                 const matchEmail = (t.email || '').toLowerCase().includes(q);
-                return matchName || matchId || matchSpec || matchEmail;
+                return matchName || matchId || matchUuid || matchSpec || matchEmail;
             }
 
             return true;
@@ -334,7 +363,6 @@ export default function TeacherManagement({
 
     // Open Modal for Create
     const handleOpenCreate = () => {
-        const nextNum = String(teachers.length + 1).padStart(3, '0');
         const defaultGrade = 7;
         // Pre-select Mathematics Grade 7 subject if available
         const defaultSubjIds = subjects
@@ -349,7 +377,7 @@ export default function TeacherManagement({
         setFormError('');
         setSubjectSearch('');
         setFormData({
-            employee_id: `SRNHS-T-2026-${nextNum}`,
+            employee_id: '',
             name: '',
             email: '',
             password: 'password123',
@@ -368,37 +396,40 @@ export default function TeacherManagement({
         setIsModalOpen(true);
     };
 
-    // Open Modal for Edit
-    const handleOpenEdit = (teacher) => {
-        const depts = getTeacherDepartments(teacher);
-        const isDual = depts.includes('JHS') && depts.includes('SHS');
-        const primaryDept = teacher.department || depts[0] || 'JHS';
-        const defaultGrade =
-            Number(teacher.assigned_grade_level) || (primaryDept === 'SHS' ? 11 : 7);
+    const handleDeleteTeacherAccount = async (teacher) => {
+        if (!teacher) return;
+        const confirmed = window.confirm(
+            `Delete teacher account for "${teacher.name}"?\n\nThis will remove the teacher record and associated portal account.`
+        );
+        if (!confirmed) return;
 
-        setEditingTeacher(teacher);
-        setFormError('');
-        setSubjectSearch('');
-        setFormData({
-            employee_id: teacher.employee_id || '',
-            name: teacher.name || '',
-            email: teacher.email || '',
-            password: '',
-            position: teacher.position || 'Teacher I',
-            specialization: teacher.specialization || 'Mathematics',
-            department: primaryDept,
-            departments: isDual ? ['JHS', 'SHS'] : [primaryDept],
-            assigned_grade_level: defaultGrade,
-            qualified_subject_ids: Array.isArray(teacher.qualified_subject_ids)
-                ? teacher.qualified_subject_ids.map((id) => Number(id))
-                : [],
-            permissions: getTeacherPermissions(teacher),
-            max_weekly_hours: Number(teacher.max_weekly_hours || 30),
-            max_classes_per_day: Number(teacher.max_classes_per_day || 9),
-            status: teacher.status || 'active',
-            is_dual_department: isDual,
-        });
-        setIsModalOpen(true);
+        try {
+            if (onDeleteTeacher) {
+                await onDeleteTeacher(teacher);
+            } else {
+                await srnhsApi.deleteTeacher(teacher.id);
+                notify.success('Teacher Deleted', `${teacher.name} has been removed.`);
+                if (onRefresh) await onRefresh();
+            }
+            if (Number(selectedTeacherId) === Number(teacher.id)) {
+                setSelectedTeacherId(null);
+            }
+            if (editingTeacher && Number(editingTeacher.id) === Number(teacher.id)) {
+                setIsModalOpen(false);
+            }
+        } catch (err) {
+            notify.error(
+                'Delete Failed',
+                err?.response?.data?.message || err?.message || 'Unable to delete teacher account.'
+            );
+        }
+    };
+
+    // Open full-page Manage Teacher Workspace (matches Add Teacher UI/UX)
+    const handleOpenEdit = (teacher) => {
+        if (!teacher) return;
+        setSelectedTeacherId(teacher.id);
+        setWorkspaceTab('account');
     };
 
     const handleDepartmentSwitchInForm = (newDept, isDual = formData.is_dual_department) => {
@@ -475,7 +506,6 @@ export default function TeacherManagement({
                 : [formData.department];
 
             const payload = {
-                employee_id: formData.employee_id.trim(),
                 name: formData.name.trim(),
                 email: formData.email.trim(),
                 position: formData.position || 'Teacher I',
@@ -490,6 +520,10 @@ export default function TeacherManagement({
                 status: formData.status,
             };
 
+            if (!editingTeacher && formData.employee_id.trim()) {
+                payload.employee_id = formData.employee_id.trim();
+            }
+
             if (formData.password && formData.password.trim() !== '') {
                 payload.password = formData.password.trim();
             }
@@ -501,14 +535,14 @@ export default function TeacherManagement({
             setFormError(
                 err?.response?.data?.message ||
                     err?.message ||
-                    'Failed to save teacher RBAC configuration.'
+                    'Failed to save teacher details.'
             );
         } finally {
             setSaving(false);
         }
     };
 
-    // Save inline RBAC changes inside the Dedicated Teacher Workspace
+    // Save inline settings inside Teacher Workspace
     const handleSaveWorkspaceRbac = async () => {
         if (!activeTeacher || !workspaceRbacForm) return;
         setSavingWorkspaceRbac(true);
@@ -540,15 +574,15 @@ export default function TeacherManagement({
 
             if (onRefresh) await onRefresh();
             setWorkspaceSavedBanner(
-                'RBAC permissions, department assignment, and qualified subjects updated & logged!'
+                'Teacher department, subjects, and roles saved.'
             );
             setTimeout(() => setWorkspaceSavedBanner(''), 4000);
         } catch (err) {
             notify.error(
-                'RBAC Update Failed',
+                'Update Failed',
                 err?.response?.data?.message ||
                     err?.message ||
-                    'Failed to update teacher RBAC settings.'
+                    'Failed to update teacher settings.'
             );
         } finally {
             setSavingWorkspaceRbac(false);
@@ -556,9 +590,31 @@ export default function TeacherManagement({
     };
 
     /* =========================================================================
-       DEDICATED TEACHER WORKSPACE (TIMETABLE BUILDER + RBAC + AUDIT TRAIL)
+       MANAGE TEACHER WORKSPACE (EXACT SAME LEFT-RAIL FLOW AS ADD TEACHER)
        ========================================================================= */
     if (activeTeacher) {
+        return (
+            <ManageTeacherWorkspace
+                teacher={activeTeacher}
+                subjects={subjects}
+                schedules={schedules}
+                initialSection={workspaceTab}
+                onBack={() => setSelectedTeacherId(null)}
+                onSave={async (payload, id) => {
+                    await onSaveTeacher(payload, id);
+                }}
+                onDelete={async (teacherObj) => {
+                    await handleDeleteTeacherAccount(teacherObj);
+                    setSelectedTeacherId(null);
+                }}
+            />
+        );
+    }
+
+    /* =========================================================================
+       DEDICATED TEACHER WORKSPACE (TIMETABLE BUILDER + RBAC + AUDIT TRAIL)
+       ========================================================================= */
+    if (false && activeTeacher) {
         const depts = getTeacherDepartments(activeTeacher);
         const isDual = depts.includes('JHS') && depts.includes('SHS');
         const perms = getTeacherPermissions(activeTeacher);
@@ -618,345 +674,150 @@ export default function TeacherManagement({
         };
 
         return (
-            <div className="space-y-6">
-                {/* LEVEL 1: WORKSPACE HEADER & BREADCRUMB */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                    <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                        <div className="flex items-start gap-4">
-                            <button
-                                type="button"
-                                onClick={() => setSelectedTeacherId(null)}
-                                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer border-0 shrink-0"
-                            >
-                                <ArrowLeft size={15} />
-                                <span>Back to Faculty</span>
-                            </button>
+            <div className="space-y-5">
+                {/* Clean Figma Breadcrumb + Back Link + Header */}
+                <div>
+                    <div className="text-xs text-slate-400 font-medium mb-2">
+                        <span>Admin portal</span>
+                        <span className="mx-1.5">/</span>
+                        <button
+                            type="button"
+                            onClick={() => setSelectedTeacherId(null)}
+                            className="hover:text-slate-700 bg-transparent border-0 p-0 cursor-pointer text-slate-400"
+                        >
+                            Teachers
+                        </button>
+                        <span className="mx-1.5">/</span>
+                        <span className="text-slate-600">{activeTeacher.name}</span>
+                    </div>
 
-                            <div>
-                                <div className="flex items-center flex-wrap gap-2">
-                                    <span className="text-xs font-bold text-slate-400">
-                                        Faculty &amp; RBAC Directory
-                                    </span>
-                                    <span className="text-slate-300">/</span>
-                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 font-mono">
-                                        {activeTeacher.employee_id}
-                                    </span>
-                                    {depts.includes('JHS') && (
-                                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                            JHS Department (Grades 7–10)
-                                        </span>
-                                    )}
-                                    {depts.includes('SHS') && (
-                                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-teal-50 text-teal-800 border border-teal-200">
-                                            SHS Department (Grades 11–12)
-                                        </span>
-                                    )}
-                                    {isDual && (
-                                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                            Dual-Department Access
-                                        </span>
-                                    )}
-                                </div>
+                    <button
+                        type="button"
+                        onClick={() => setSelectedTeacherId(null)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#059669] hover:text-[#047857] bg-transparent border-0 p-0 cursor-pointer mb-2"
+                    >
+                        <ArrowLeft size={13} />
+                        <span>All teachers</span>
+                    </button>
 
-                                <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight mt-1.5 mb-0">
-                                    {activeTeacher.name}
-                                </h1>
-
-                                <div className="flex items-center flex-wrap gap-4 mt-2 text-xs text-slate-600">
-                                    <span className="inline-flex items-center gap-1.5 font-medium">
-                                        <Award size={14} className="text-emerald-600" />
-                                        <span>
-                                            Specialization:{' '}
-                                            <strong className="text-slate-900">
-                                                {activeTeacher.specialization || 'General Education'}
-                                            </strong>
-                                        </span>
-                                    </span>
-                                    <span className="text-slate-300">&bull;</span>
-                                    <span className="inline-flex items-center gap-1.5 font-medium">
-                                        <GraduationCap size={14} className="text-emerald-600" />
-                                        <span>
-                                            Primary Grade:{' '}
-                                            <strong className="text-slate-900">
-                                                Grade {activeTeacher.assigned_grade_level || (depts.includes('SHS') ? 11 : 7)}
-                                            </strong>
-                                        </span>
-                                    </span>
-                                    <span className="text-slate-300">&bull;</span>
-                                    <span className="inline-flex items-center gap-1.5 font-medium">
-                                        <Mail size={14} className="text-emerald-600" />
-                                        <span className="font-mono text-slate-800">{activeTeacher.email}</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleCopy(activeTeacher.email, `ws-email-${activeTeacher.id}`)}
-                                            className="p-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 border-0 cursor-pointer"
-                                            title="Copy Teacher Email"
-                                        >
-                                            {copiedKey === `ws-email-${activeTeacher.id}` ? <Check size={12} /> : <Copy size={12} />}
-                                        </button>
-                                    </span>
-                                    {activeTeacher.temporary_password && (
-                                        <>
-                                            <span className="text-slate-300">&bull;</span>
-                                            <span className="inline-flex items-center gap-1.5 font-medium">
-                                                <Key size={13} className="text-amber-600" />
-                                                <span>
-                                                    Temp Password:{' '}
-                                                    <code className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[11px]">
-                                                        {activeTeacher.temporary_password}
-                                                    </code>
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        handleCopy(
-                                                            activeTeacher.temporary_password,
-                                                            `ws-pass-${activeTeacher.id}`
-                                                        )
-                                                    }
-                                                    className="p-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 border-0 cursor-pointer"
-                                                    title="Copy Password"
-                                                >
-                                                    {copiedKey === `ws-pass-${activeTeacher.id}` ? (
-                                                        <Check size={12} />
-                                                    ) : (
-                                                        <Copy size={12} />
-                                                    )}
-                                                </button>
-                                            </span>
-                                        </>
-                                    )}
-                                </div>
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                        <div>
+                            <h1 className="text-2xl font-bold text-slate-900 tracking-tight m-0">
+                                {activeTeacher.name}
+                            </h1>
+                            <div className="text-xs text-slate-500 mt-1.5">
+                                {activeTeacher.position || 'Teacher I'} &middot;{' '}
+                                {activeTeacher.specialization || 'General Education'} &middot; Grade{' '}
+                                {activeTeacher.assigned_grade_level || (depts.includes('SHS') ? 11 : 7)}
+                            </div>
+                            <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                                <span>{activeTeacher.email}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => handleCopy(activeTeacher.email, `ws-email-${activeTeacher.id}`)}
+                                    className="text-slate-400 hover:text-[#059669] bg-transparent border-0 p-0 cursor-pointer"
+                                    title="Copy email"
+                                >
+                                    {copiedKey === `ws-email-${activeTeacher.id}` ? <Check size={12} /> : <Copy size={12} />}
+                                </button>
+                                <span>&middot;</span>
+                                <span className="font-mono text-[11px] text-slate-400">
+                                    ID: {activeTeacher.employee_id || activeTeacher.uuid}
+                                </span>
                             </div>
                         </div>
 
-                        <div className="flex items-center flex-wrap gap-2.5">
-                            <button
-                                type="button"
-                                onClick={() => setWorkspaceTab('schedule')}
-                                className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                                    workspaceTab === 'schedule'
-                                        ? 'bg-slate-900 text-white border-slate-900'
-                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                }`}
-                            >
-                                <CalendarCheck size={14} />
-                                <span>Weekly Timetable</span>
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => setWorkspaceTab('rbac')}
-                                className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                                    workspaceTab === 'rbac'
-                                        ? 'bg-slate-900 text-white border-slate-900'
-                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                }`}
-                            >
-                                <ArrowRightLeft size={14} />
-                                <span>Transfer Dept / Settings</span>
-                            </button>
-
+                        <div className="flex flex-col items-start sm:items-end gap-2.5 shrink-0">
+                            <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">
+                                {isDual ? 'Dual department' : depts.includes('SHS') ? 'Senior high' : 'Junior high'}
+                            </span>
                             <button
                                 type="button"
                                 onClick={() => handleOpenEdit(activeTeacher)}
-                                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer border-0"
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold cursor-pointer transition-colors"
                             >
-                                <Edit size={14} />
-                                <span>Edit Profile Modal</span>
+                                <Edit size={13} className="text-slate-500" />
+                                <span>Edit profile</span>
                             </button>
                         </div>
                     </div>
                 </div>
 
-                {/* LEVEL 2: 4-CARD TEACHER RBAC & WORKLOAD SNAPSHOT STRIP */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {/* Card 1: Department & Advisory Scope */}
-                    <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                        <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-                            <span>Assigned Department (RBAC)</span>
-                            <Building2 size={16} className="text-emerald-600" />
+                {/* Unified 4-Metric Horizontal Strip (Matches Figma) */}
+                <div className="bg-white border border-slate-200/90 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
+                    <div className="p-4 sm:p-5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                            DEPARTMENT
                         </div>
-                        <div className="text-lg font-extrabold text-slate-900">
-                            {isDual
-                                ? 'JHS + SHS (Dual Dept)'
-                                : depts.includes('SHS')
-                                  ? 'Senior High School (SHS)'
-                                  : 'Junior High School (JHS)'}
-                        </div>
-                        <div className="text-xs text-slate-500 mt-1">
-                            Authorized for{' '}
-                            {isDual
-                                ? 'Grades 7–12'
-                                : depts.includes('SHS')
-                                  ? 'Grades 11–12 only'
-                                  : 'Grades 7–10 only'}
-                        </div>
-                        <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                            {perms.is_adviser_eligible && (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                    Adviser Eligible
-                                </span>
-                            )}
-                            {perms.is_department_head && (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                    Dept Coordinator
-                                </span>
-                            )}
+                        <div className="text-sm font-bold text-slate-900 mt-1">
+                            {isDual ? 'Dual (Grades 7–12)' : depts.includes('SHS') ? 'Senior high (11–12)' : 'Junior high (7–10)'}
                         </div>
                     </div>
 
-                    {/* Card 2: Qualified Subjects */}
-                    <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                        <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-                            <span>Qualified Subjects</span>
-                            <BookOpen size={16} className="text-indigo-600" />
+                    <div className="p-4 sm:p-5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                            ASSIGNED SUBJECTS
                         </div>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-2xl font-extrabold text-slate-900">
-                                {qualifiedSubjectsObjects.length}
-                            </span>
-                            <span className="text-xs font-semibold text-slate-400">
-                                authorized subjects
-                            </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-2 truncate">
-                            {qualifiedSubjectsObjects.length > 0
-                                ? qualifiedSubjectsObjects.map((s) => s.code).join(', ')
-                                : `All ${activeTeacher.specialization || 'Department'} subjects in scope`}
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => setWorkspaceTab('allocations')}
-                            className="mt-2 text-[11px] font-bold text-emerald-600 hover:text-emerald-800 bg-transparent border-0 p-0 cursor-pointer flex items-center gap-1"
-                        >
-                            <span>Manage Subject Allocations</span>
-                            <ChevronRight size={12} />
-                        </button>
-                    </div>
-
-                    {/* Card 3: Daily Class Cap (Max 9 Classes/Day) */}
-                    <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                        <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-                            <span>Daily Teaching Cap</span>
-                            <CalendarCheck size={16} className="text-emerald-600" />
-                        </div>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-2xl font-extrabold text-slate-900">
-                                {peakDaily} / {dailyCap}
-                            </span>
-                            <span className="text-xs font-semibold text-slate-400">
-                                peak classes/day
-                            </span>
-                        </div>
-                        <div className="flex items-center gap-1 mt-2.5">
-                            {DAYS.map((d) => {
-                                const c = dailyCounts[d] || 0;
-                                const isFull = c >= dailyCap;
-                                return (
-                                    <span
-                                        key={d}
-                                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                                            isFull
-                                                ? 'bg-red-50 text-red-700 border-red-200'
-                                                : c > 0
-                                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                  : 'bg-slate-50 text-slate-400 border-slate-200'
-                                        }`}
-                                        title={`${d}: ${c}/${dailyCap} classes`}
-                                    >
-                                        {d.slice(0, 3)} {c}/{dailyCap}
-                                    </span>
-                                );
-                            })}
+                        <div className="text-sm font-bold text-slate-900 mt-1 tabular-nums">
+                            {qualifiedSubjectsObjects.length} subject{qualifiedSubjectsObjects.length === 1 ? '' : 's'}
                         </div>
                     </div>
 
-                    {/* Card 4: Total Weekly Scheduled Sessions */}
-                    <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                        <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-                            <span>Weekly Timetable Sync</span>
-                            <Clock size={16} className="text-amber-600" />
+                    <div className="p-4 sm:p-5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                            DAILY CLASS CAP
                         </div>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-2xl font-extrabold text-slate-900">
-                                {teacherSchedules.length}
-                            </span>
-                            <span className="text-xs font-semibold text-slate-400">
-                                weekly periods
-                            </span>
+                        <div className="text-sm font-bold text-slate-900 mt-1 tabular-nums">
+                            {peakDaily} / {dailyCap} peak/day
                         </div>
-                        <div className="text-[11px] text-emerald-700 font-semibold mt-2 flex items-center gap-1">
-                            <CheckCircle2 size={12} />
-                            <span>Live-synced to Teacher &amp; Student Portals</span>
+                    </div>
+
+                    <div className="p-4 sm:p-5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                            WEEKLY SCHEDULE
                         </div>
-                        <button
-                            type="button"
-                            onClick={() => setWorkspaceTab('schedule')}
-                            className="mt-2 text-[11px] font-bold text-emerald-600 hover:text-emerald-800 bg-transparent border-0 p-0 cursor-pointer flex items-center gap-1"
-                        >
-                            <span>View Full Timetable</span>
-                            <ChevronRight size={12} />
-                        </button>
+                        <div className="text-sm font-bold text-slate-900 mt-1 tabular-nums">
+                            {teacherSchedules.length} period{teacherSchedules.length === 1 ? '' : 's'}
+                        </div>
                     </div>
                 </div>
 
-                {/* LEVEL 3: SEGMENTED WORKSPACE TABS */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-xs flex items-center justify-between flex-wrap gap-3">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                        {[
-                            {
-                                id: 'allocations',
-                                label: 'Subject Allocations',
-                                badge: `${workspaceRbacForm?.qualified_subject_ids?.length || 0} subjects`,
-                                icon: BookOpen,
-                            },
-                            {
-                                id: 'schedule',
-                                label: 'Weekly Timetable',
-                                badge: `${teacherSchedules.length} periods`,
-                                icon: CalendarCheck,
-                            },
-                            {
-                                id: 'rbac',
-                                label: 'Department & Role Settings',
-                                badge: isDual ? 'JHS+SHS' : depts[0],
-                                icon: ShieldCheck,
-                            },
-                            {
-                                id: 'logs',
-                                label: 'Audit Trail',
-                                badge: (activeTeacher.rbac_logs || []).length,
-                                icon: History,
-                            },
-                        ].map(({ id, label, badge, icon: Icon }) => {
-                            const isActive = workspaceTab === id;
-                            return (
-                                <button
-                                    key={id}
-                                    type="button"
-                                    onClick={() => setWorkspaceTab(id)}
-                                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer border-0 ${
-                                        isActive
-                                            ? 'bg-emerald-600 text-white shadow-xs'
-                                            : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                                    }`}
-                                >
-                                    <Icon size={15} />
-                                    <span>{label}</span>
-                                    <span
-                                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                                            isActive
-                                                ? 'bg-white/20 text-white'
-                                                : 'bg-slate-100 text-slate-600'
-                                        }`}
-                                    >
-                                        {badge}
-                                    </span>
-                                </button>
-                            );
-                        })}
-                    </div>
+                {/* Clean Underline Workspace Tabs (Matches Class Workspace Figma) */}
+                <div className="border-b border-slate-200/90 flex items-center gap-6 overflow-x-auto">
+                    {[
+                        {
+                            id: 'allocations',
+                            label: `Subjects (${workspaceRbacForm?.qualified_subject_ids?.length || 0})`,
+                        },
+                        {
+                            id: 'schedule',
+                            label: `Timetable (${teacherSchedules.length})`,
+                        },
+                        {
+                            id: 'rbac',
+                            label: 'Department & roles',
+                        },
+                        {
+                            id: 'logs',
+                            label: `History (${(activeTeacher.rbac_logs || []).length})`,
+                        },
+                    ].map(({ id, label }) => {
+                        const isActive = workspaceTab === id;
+                        return (
+                            <button
+                                key={id}
+                                type="button"
+                                onClick={() => setWorkspaceTab(id)}
+                                className={`pb-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer bg-transparent border-x-0 border-t-0 whitespace-nowrap ${
+                                    isActive
+                                        ? 'border-[#059669] text-[#059669]'
+                                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                                }`}
+                            >
+                                {label}
+                            </button>
+                        );
+                    })}
                 </div>
 
                 {/* TAB 1: DEDICATED SUBJECT ALLOCATIONS */}
@@ -1002,7 +863,7 @@ export default function TeacherManagement({
                         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3.5 bg-slate-50/80 rounded-xl border border-slate-200/80">
                             <div className="flex flex-wrap items-center gap-2.5 flex-1">
                                 {/* Search */}
-                                <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+                                <div className="relative w-full sm:w-auto sm:min-w-[200px] flex-1 sm:max-w-xs">
                                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                                     <input
                                         type="text"
@@ -1128,48 +989,31 @@ export default function TeacherManagement({
                     </div>
                 )}
 
-                {/* TAB 2: DEDICATED READ-ONLY WEEKLY TIMETABLE */}
+                {/* TAB 2: CLEAN WEEKLY TIMETABLE (MATCHES FIGMA) */}
                 {workspaceTab === 'schedule' && (
                     <div className="space-y-4">
-                        {/* DepEd Reference Notice Banner */}
-                        <div className="bg-emerald-50/80 border border-emerald-200/90 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-                            <div className="flex items-start gap-3">
-                                <CalendarCheck size={18} className="text-emerald-600 mt-0.5 shrink-0" />
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <h4 className="text-xs font-extrabold text-emerald-950 m-0">
-                                            Weekly Class Timetable Reference • {activeTeacher.name}
-                                        </h4>
-                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800">
-                                            Read-Only Mode
-                                        </span>
-                                    </div>
-                                    <p className="text-[11px] text-emerald-700 font-medium mt-1 m-0 leading-relaxed">
-                                        Live-synced from <strong>Class Sections &amp; Schedules</strong>. Classroom scheduling conflicts and teacher assignment modifications must be adjusted inside the Classroom scheduler.
-                                    </p>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                                <div className="flex items-center gap-2.5">
+                                    <h2 className="text-base font-bold text-slate-900 m-0">
+                                        Weekly timetable
+                                    </h2>
+                                    <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">
+                                        Read-only
+                                    </span>
                                 </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                                <span className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-white text-emerald-800 border border-emerald-200 shadow-2xs">
-                                    {teacherSchedules.length} Assigned Periods
-                                </span>
+                                <p className="text-xs text-slate-500 mt-0.5 mb-0">
+                                    Live-synced from Classes &amp; sections &middot; {teacherSchedules.length} assigned period{teacherSchedules.length === 1 ? '' : 's'}
+                                </p>
                             </div>
                         </div>
 
-                        {/* Full Width Dynamic Kanban Board */}
-                        <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs">
-                            <DynamicKanbanTimetable
-                                perspective="teacher"
-                                teacher={activeTeacher}
-                                schedules={teacherSchedules}
-                                classes={classes}
-                                subjects={subjects}
-                                teachers={teachers}
-                                editable={false}
-                                title={`${activeTeacher.name} • Weekly Timetable`}
-                                subtitle="Class sessions assigned to this faculty member across all classroom sections."
-                            />
-                        </div>
+                        <WeeklyTimetableGrid
+                            schedules={teacherSchedules}
+                            perspective="teacher"
+                            emptyTitle="No classes scheduled yet"
+                            emptyDescription={`Assign ${activeTeacher.name} to periods inside Classes & sections to populate this weekly timetable.`}
+                        />
                     </div>
                 )}
 
@@ -1399,7 +1243,7 @@ export default function TeacherManagement({
                         {/* Section 3: RBAC System Permission Flags */}
                         <div>
                             <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-3">
-                                System Access Permissions (RBAC)
+                                Teacher Roles
                             </h4>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                 {[
@@ -1462,10 +1306,10 @@ export default function TeacherManagement({
                         <div className="flex items-center justify-between mb-4">
                             <div>
                                 <h3 className="text-base font-extrabold text-slate-900 m-0">
-                                    Department Transfer &amp; RBAC Assignment Records
+                                    Teacher Change History
                                 </h3>
                                 <p className="text-xs text-slate-500 mt-1 mb-0">
-                                    Immutable accountability log tracking department assignments, transfers, subject updates, and permission changes for {activeTeacher.name}.
+                                    Record of department, subject, and role updates for {activeTeacher.name}.
                                 </p>
                             </div>
                         </div>
@@ -1483,7 +1327,7 @@ export default function TeacherManagement({
                                     >
                                         <div className="flex items-start gap-3">
                                             <span className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase bg-emerald-100 text-emerald-800 shrink-0">
-                                                {(log.action_type || 'rbac_update').replace(/_/g, ' ')}
+                                                {(log.action_type || 'role_update').replace(/_/g, ' ')}
                                             </span>
                                             <div>
                                                 <div className="text-xs font-bold text-slate-900">
@@ -1511,221 +1355,180 @@ export default function TeacherManagement({
     }
 
     /* =========================================================================
-       TOP-LEVEL DIRECTORY, RBAC MATRIX & AUDIT LOG VIEW
+       4-STEP ADD TEACHER WIZARD (EXACT FIGMA FLOW)
+       ========================================================================= */
+    if (isAddWizardOpen) {
+        return (
+            <AddTeacherWizard
+                subjects={subjects}
+                onCancel={() => setIsAddWizardOpen(false)}
+                onSubmit={async (payload) => {
+                    await onSaveTeacher(payload, null);
+                    setIsAddWizardOpen(false);
+                }}
+            />
+        );
+    }
+
+    const totalAssignedSubjectsCount = teachers.reduce(
+        (sum, t) => sum + (Array.isArray(t.qualified_subject_ids) ? t.qualified_subject_ids.length : 0),
+        0
+    );
+    const teacherNeedingSubjects = teachers.find(
+        (t) => !Array.isArray(t.qualified_subject_ids) || t.qualified_subject_ids.length === 0
+    );
+
+    /* =========================================================================
+       TOP-LEVEL DIRECTORY & ACTIVITY HISTORY VIEW (EXACT FIGMA)
        ========================================================================= */
     return (
-        <div className="space-y-6">
-            {/* LEVEL 1: COMMAND HEADER & VIEW SWITCHER */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="space-y-5">
+            {/* Breadcrumb + Header */}
+            <div>
+                <div className="text-xs text-slate-400 font-medium mb-2">
+                    <span>Admin portal</span>
+                    <span className="mx-1.5">/</span>
+                    <span className="text-slate-600">Teachers</span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                        <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold uppercase tracking-wider mb-1.5">
-                            <ShieldCheck size={12} />
-                            <span>Faculty &amp; Access &bull; DepEd 30-Hour Standard</span>
-                        </div>
-                        <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight m-0">
-                            Teacher Management &amp; Qualifications
+                        <h1 className="text-2xl font-bold text-slate-900 tracking-tight m-0">
+                            Teachers
                         </h1>
-                        <p className="text-xs text-slate-500 mt-1 mb-0">
-                            Manage faculty records, JHS/SHS department assignments, qualified curriculum subjects, and teaching schedules.
+                        <p className="text-xs sm:text-sm text-slate-500 mt-1 mb-0">
+                            Manage faculty accounts, academic roles, and teaching assignments.
                         </p>
                     </div>
 
-                    <div className="flex items-center flex-wrap gap-2.5">
-                        <div className="inline-flex items-center bg-slate-100 border border-slate-200 rounded-xl p-1 gap-1">
-                            <button
-                                type="button"
-                                onClick={() => setViewMode('directory')}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border-0 ${
-                                    viewMode === 'directory'
-                                        ? 'bg-white text-slate-900 shadow-xs'
-                                        : 'bg-transparent text-slate-600 hover:text-slate-900'
-                                }`}
-                            >
-                                <Users size={14} />
-                                <span>Teacher Records</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setViewMode('rbac')}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border-0 ${
-                                    viewMode === 'rbac'
-                                        ? 'bg-white text-slate-900 shadow-xs'
-                                        : 'bg-transparent text-slate-600 hover:text-slate-900'
-                                }`}
-                            >
-                                <ShieldCheck size={14} />
-                                <span>Permissions &amp; Assignments</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setViewMode('logs')}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border-0 ${
-                                    viewMode === 'logs'
-                                        ? 'bg-white text-slate-900 shadow-xs'
-                                        : 'bg-transparent text-slate-600 hover:text-slate-900'
-                                }`}
-                            >
-                                <History size={14} />
-                                <span>Activity History ({globalAuditLogs.length})</span>
-                            </button>
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={handleOpenCreate}
-                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer border-0"
-                        >
-                            <Plus size={16} />
-                            <span>Add Teacher</span>
-                        </button>
-                    </div>
+                    {!isSubAdmin && (
+                    <button
+                        type="button"
+                        onClick={() => setIsAddWizardOpen(true)}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-semibold bg-[#059669] hover:bg-[#047857] text-white transition-colors cursor-pointer border-0 shrink-0 self-start sm:self-auto"
+                    >
+                        <Plus size={15} />
+                        <span>Add teacher</span>
+                    </button>
+                    )}
                 </div>
             </div>
 
-            {/* LEVEL 2: 4-CARD KPI STRIP */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-                        <span>Total Teachers</span>
-                        <Users size={16} className="text-emerald-600" />
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 tabular-nums">
-                        {kpiStats.total}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-1">Active RBAC accounts</div>
+            {/* Soft Mint Summary Banner */}
+            <div className="bg-[#EAF6F0] border border-emerald-200/70 rounded-xl px-5 py-4">
+                <div className="text-sm font-bold text-slate-900">
+                    {kpiStats.total} active {kpiStats.total === 1 ? 'teacher' : 'teachers'}
                 </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-                        <span>JHS Faculty (Grades 7–10)</span>
-                        <Building2 size={16} className="text-emerald-600" />
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 tabular-nums">
-                        {kpiStats.jhsCount}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-1">MATATAG curriculum</div>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-                        <span>SHS Faculty (Grades 11–12)</span>
-                        <GraduationCap size={16} className="text-teal-600" />
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 tabular-nums">
-                        {kpiStats.shsCount}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-1">Academic &amp; TVL strands</div>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-2">
-                        <span>Scheduled Sessions</span>
-                        <CalendarCheck size={16} className="text-amber-600" />
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 tabular-nums">
-                        {kpiStats.totalScheduledClasses}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-1">Max 9 classes/day cap</div>
+                <div className="text-xs text-slate-600 mt-0.5">
+                    {totalAssignedSubjectsCount} teaching subject{totalAssignedSubjectsCount === 1 ? '' : 's'} assigned &middot;{' '}
+                    {kpiStats.totalScheduledClasses} scheduled {kpiStats.totalScheduledClasses === 1 ? 'session' : 'sessions'}
                 </div>
             </div>
 
-            {/* LEVEL 3: DEPARTMENT FILTER PILLS, GRADE LEVEL FILTER & SEARCH BAR */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs space-y-3">
-                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                        {[
-                            { id: 'ALL', label: `All Departments (${kpiStats.total})` },
-                            { id: 'JHS', label: `Junior High • Grades 7–10 (${kpiStats.jhsCount})` },
-                            { id: 'SHS', label: `Senior High • Grades 11–12 (${kpiStats.shsCount})` },
-                            { id: 'DUAL', label: `Dual-Department (${kpiStats.dualCount})` },
-                        ].map((tab) => (
-                            <button
-                                key={tab.id}
-                                type="button"
-                                onClick={() => setDepartmentFilter(tab.id)}
-                                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border-0 ${
-                                    departmentFilter === tab.id
-                                        ? 'bg-emerald-600 text-white shadow-2xs'
-                                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                                }`}
-                            >
-                                {tab.label}
-                            </button>
+            {/* Search + Department + Filters + Activity History Toolbar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center flex-wrap gap-2.5 flex-1">
+                    <div className="relative flex-1 min-w-[200px] max-w-md">
+                        <Search
+                            size={14}
+                            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                        />
+                        <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Search teacher name or ID"
+                            className="w-full pl-9 pr-3.5 py-2 text-xs text-slate-800 placeholder:text-slate-400 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                        />
+                    </div>
+
+                    <select
+                        value={departmentFilter}
+                        onChange={(e) => setDepartmentFilter(e.target.value)}
+                        className="px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                    >
+                        <option value="ALL">All departments</option>
+                        <option value="JHS">Junior high (7–10)</option>
+                        <option value="SHS">Senior high (11–12)</option>
+                        <option value="DUAL">Dual department</option>
+                    </select>
+
+                    <button
+                        type="button"
+                        onClick={() => setShowTeacherFilters((p) => !p)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 cursor-pointer"
+                    >
+                        <SlidersHorizontal size={13} className="text-slate-500" />
+                        <span>Filters</span>
+                    </button>
+                </div>
+
+                <button
+                    type="button"
+                    onClick={() => setViewMode(viewMode === 'logs' ? 'directory' : 'logs')}
+                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer transition-colors shrink-0 ${
+                        viewMode === 'logs'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                >
+                    <History size={13} />
+                    <span>{viewMode === 'logs' ? 'Back to teachers' : 'Activity history'}</span>
+                </button>
+            </div>
+
+            {showTeacherFilters && (
+                <div className="bg-white border border-slate-200/90 rounded-xl p-3.5 flex items-center flex-wrap gap-3">
+                    <span className="text-xs font-semibold text-slate-600">Grade level:</span>
+                    <select
+                        value={gradeFilter}
+                        onChange={(e) => setGradeFilter(e.target.value)}
+                        className="px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                    >
+                        <option value="ALL">All grade levels (7–12)</option>
+                        {[7, 8, 9, 10, 11, 12].map((g) => (
+                            <option key={g} value={g}>Grade {g}</option>
                         ))}
-                    </div>
-
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                        <select
-                            value={gradeFilter}
-                            onChange={(e) => setGradeFilter(e.target.value)}
-                            className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-emerald-600"
-                        >
-                            <option value="ALL">All Grade Scopes (Grades 7–12)</option>
-                            {[7, 8, 9, 10, 11, 12].map((g) => (
-                                <option key={g} value={g}>
-                                    Grade {g} ({g >= 11 ? 'SHS' : 'JHS'})
-                                </option>
-                            ))}
-                        </select>
-
-                        <div className="relative min-w-[250px] flex-1 sm:flex-initial">
-                            <Search
-                                size={15}
-                                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                            />
-                            <input
-                                type="text"
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder="Search teacher name, ID, subject..."
-                                className="w-full pl-9 pr-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                            />
-                        </div>
-                    </div>
+                    </select>
                 </div>
-            </div>
+            )}
 
-            {/* EMPTY STATE FOR CLEAN-SLATE USER TESTING */}
+            {/* EMPTY STATE */}
             {teachers.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-12 text-center shadow-xs">
-                    <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-4">
-                        <ShieldCheck size={28} />
+                <div className="bg-white rounded-xl border border-slate-200/90 p-12 text-center">
+                    <div className="w-12 h-12 rounded-xl bg-emerald-50 text-[#059669] flex items-center justify-center mx-auto mb-3">
+                        <Users size={22} />
                     </div>
-                    <h3 className="text-lg font-extrabold text-slate-900 m-0">
-                        Clean-Slate Architecture Ready — Register Your First Teacher
-                    </h3>
-                    <p className="text-xs text-slate-500 max-w-lg mx-auto mt-2 leading-relaxed">
-                        Start by registering a teacher, assigning their department (<strong>JHS Grades 7–10</strong> or{' '}
-                        <strong>SHS Grades 11–12</strong>), selecting their <strong>Authorized Subjects</strong>, and building their{' '}
-                        <strong>Monday–Friday Timetable</strong> (up to 9 teaching classes per day).
+                    <h3 className="text-sm font-bold text-slate-900 m-0">No teachers added yet</h3>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto mt-1.5 leading-relaxed">
+                        Add a teacher account, assign their department and teaching subjects, and track their weekly teaching load.
                     </p>
                     <button
                         type="button"
-                        onClick={handleOpenCreate}
-                        className="mt-5 inline-flex items-center gap-2 px-5 py-3 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer border-0"
+                        onClick={() => setIsAddWizardOpen(true)}
+                        className="mt-4 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-semibold bg-[#059669] hover:bg-[#047857] text-white cursor-pointer border-0"
                     >
-                        <Plus size={16} />
-                        <span>+ Register First Teacher &amp; Configure RBAC</span>
+                        <Plus size={15} />
+                        <span>Add first teacher</span>
                     </button>
                 </div>
             ) : viewMode === 'logs' ? (
                 /* =================================================================
-                   GLOBAL RBAC AUDIT & DEPARTMENT TRANSFER LOGS
+                   ACTIVITY HISTORY LOGS
                    ================================================================= */
                 <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs">
                     <div className="mb-4">
                         <h3 className="text-base font-extrabold text-slate-900 m-0">
-                            School-Wide RBAC Assignment &amp; Department Transfer Audit Log
+                            Teacher Activity History
                         </h3>
                         <p className="text-xs text-slate-500 mt-1 mb-0">
-                            Complete accountability record of all teacher department assignments, cross-department transfers, subject allocations, and permission updates.
+                            Record of teacher department changes, subject updates, and role changes.
                         </p>
                     </div>
 
                     {globalAuditLogs.length === 0 ? (
                         <div className="p-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                            No RBAC audit events recorded yet.
+                            No activity recorded yet.
                         </div>
                     ) : (
                         <>
@@ -1739,7 +1542,7 @@ export default function TeacherManagement({
                                 >
                                     <div className="flex items-start gap-3">
                                         <span className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase bg-emerald-100 text-emerald-800 shrink-0">
-                                            {(log.action_type || 'rbac_update').replace(/_/g, ' ')}
+                                            {(log.action_type || 'role_update').replace(/_/g, ' ')}
                                         </span>
                                         <div>
                                             <div className="text-xs font-bold text-slate-900">
@@ -1784,10 +1587,10 @@ export default function TeacherManagement({
                             <thead>
                                 <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
                                     <th className="py-3.5 px-4">Teacher &amp; Credentials</th>
-                                    <th className="py-3.5 px-4">Department &amp; Grade Scope</th>
-                                    <th className="py-3.5 px-4">Authorized Subjects</th>
-                                    <th className="py-3.5 px-4">RBAC Permissions</th>
-                                    <th className="py-3.5 px-4">Daily Class Cap (Max 9)</th>
+                                    <th className="py-3.5 px-4">Department &amp; Grade</th>
+                                    <th className="py-3.5 px-4">Subjects</th>
+                                    <th className="py-3.5 px-4">Roles</th>
+                                    <th className="py-3.5 px-4">Teaching Load (Per Day / Week)</th>
                                     <th className="py-3.5 px-4 text-right">Actions</th>
                                 </tr>
                             </thead>
@@ -1797,11 +1600,9 @@ export default function TeacherManagement({
                                     const isDual = depts.includes('JHS') && depts.includes('SHS');
                                     const perms = getTeacherPermissions(teacher);
                                     const dailyCounts = getDailyClassCounts(teacher.id, schedules);
-                                    const peakDaily = Math.max(0, ...Object.values(dailyCounts));
-                                    const dailyCap = Number(teacher.max_classes_per_day || 9);
-                                    const totalPeriods = schedules.filter(
-                                        (s) => Number(s.teacher_id) === Number(teacher.id)
-                                    ).length;
+                                    const dailyHours = getDailyTeachingHours(teacher.id, schedules);
+                                    const weeklyHours = Math.round(Object.values(dailyHours).reduce((a, b) => a + b, 0) * 100) / 100;
+                                    const totalPeriods = Object.values(dailyCounts).reduce((a, b) => a + b, 0);
 
                                     const qualifiedObjs = (teacher.qualified_subject_ids || [])
                                         .map((sid) => subjects.find((s) => Number(s.id) === Number(sid)))
@@ -1892,10 +1693,10 @@ export default function TeacherManagement({
 
                                             <td className="py-4 px-4">
                                                 <div className="font-extrabold text-slate-900">
-                                                    Peak: {peakDaily} / {dailyCap} classes/day
+                                                    {weeklyHours} hrs/wk ({totalPeriods} classes)
                                                 </div>
                                                 <div className="text-[11px] text-slate-500">
-                                                    {totalPeriods} total weekly sessions
+                                                    {DAYS.map((d) => `${d.slice(0, 3)}: ${dailyHours[d]}h`).join(' • ')}
                                                 </div>
                                             </td>
 
@@ -1941,220 +1742,243 @@ export default function TeacherManagement({
                 </div>
             ) : (
                 /* =================================================================
-                   SAAS TEACHER DIRECTORY CARDS WITH TIMETABLE & RBAC LAUNCHERS
+                   CLEAN FIGMA TEACHER DIRECTORY TABLE + AMBER SUBJECTS CALLOUT
                    ================================================================= */
-                <div className="space-y-5">
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                    {paginatedTeachers.map((teacher) => {
-                        const depts = getTeacherDepartments(teacher);
-                        const isDual = depts.includes('JHS') && depts.includes('SHS');
-                        const perms = getTeacherPermissions(teacher);
-                        const dailyCounts = getDailyClassCounts(teacher.id, schedules);
-                        const peakDaily = Math.max(0, ...Object.values(dailyCounts));
-                        const dailyCap = Number(teacher.max_classes_per_day || 9);
-                        const teacherSchedules = schedules.filter(
-                            (s) => Number(s.teacher_id) === Number(teacher.id)
-                        );
-                        const qualifiedObjs = (teacher.qualified_subject_ids || [])
-                            .map((sid) => subjects.find((s) => Number(s.id) === Number(sid)))
-                            .filter(Boolean);
+                <div className="space-y-4">
+                    <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr className="border-b border-slate-200/80 bg-slate-50/70 text-[10.5px] font-semibold text-slate-500 uppercase tracking-wider">
+                                        <th className="py-3 px-4">TEACHER</th>
+                                        <th className="py-3 px-4">TEACHER ID</th>
+                                        <th className="py-3 px-4">DEPARTMENT</th>
+                                        <th className="py-3 px-4">SPECIALIZATION</th>
+                                        <th className="py-3 px-4">ADVISORY ROLE</th>
+                                        <th className="py-3 px-4">WEEKLY LOAD</th>
+                                        <th className="py-3 px-4 text-right">ACTIONS</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                    {paginatedTeachers.length === 0 ? (
+                                        <tr>
+                                            <td colSpan={7} className="py-10 text-center text-slate-400">
+                                                No teachers match your search or filter.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        paginatedTeachers.map((teacher) => {
+                                            const depts = getTeacherDepartments(teacher);
+                                            const isDual = depts.includes('JHS') && depts.includes('SHS');
+                                            const deptName = isDual
+                                                ? 'Dual department'
+                                                : depts.includes('SHS')
+                                                ? 'Senior high school'
+                                                : 'Junior high school';
+                                            const dailyHours = getDailyTeachingHours(teacher.id, schedules);
+                                            const weeklyHours =
+                                                Math.round(
+                                                    Object.values(dailyHours).reduce((a, b) => a + b, 0) * 100
+                                                ) / 100;
+                                            const maxHrs = Number(teacher.max_weekly_hours || 30);
+                                            const loadPct = Math.min(100, Math.round((weeklyHours / maxHrs) * 100));
+                                            const isMenuOpen = openTeacherMenuId === teacher.id;
 
-                        return (
-                            <div
-                                key={teacher.id}
-                                className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:shadow-md hover:border-emerald-300 transition-all flex flex-col justify-between"
-                            >
-                                <div>
-                                    {/* Top Row: Department Badge + Edit Icon */}
-                                    <div className="flex items-center justify-between gap-2 mb-3">
-                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                            {depts.includes('JHS') && (
-                                                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                    JHS &bull; Grades 7–10
-                                                </span>
-                                            )}
-                                            {depts.includes('SHS') && (
-                                                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 text-teal-800 border border-teal-200">
-                                                    SHS &bull; Grades 11–12
-                                                </span>
-                                            )}
-                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                                                Grade {teacher.assigned_grade_level || (depts.includes('SHS') ? 11 : 7)}
-                                            </span>
-                                        </div>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => handleOpenEdit(teacher)}
-                                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 border-0 cursor-pointer"
-                                            title="Edit Teacher & RBAC Modal"
-                                        >
-                                            <Edit size={14} />
-                                        </button>
-                                    </div>
-
-                                    {/* Teacher Name & Specialization */}
-                                    <h3 className="text-base font-extrabold text-slate-900 m-0">
-                                        {teacher.name}
-                                    </h3>
-                                    <div className="text-xs font-semibold text-emerald-600 mt-0.5">
-                                        {teacher.specialization || 'General Education'} &bull;{' '}
-                                        <span className="text-slate-400 font-mono text-[11px]">
-                                            {teacher.employee_id}
-                                        </span>
-                                    </div>
-
-                                    {/* Credentials Box */}
-                                    <div className="mt-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] space-y-1">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="text-slate-500 truncate font-mono">
-                                                {teacher.email}
-                                            </span>
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    handleCopy(teacher.email, `card-email-${teacher.id}`)
-                                                }
-                                                className="text-slate-500 hover:text-emerald-600 bg-transparent border-0 p-0.5 cursor-pointer shrink-0"
-                                                title="Copy Email"
-                                            >
-                                                {copiedKey === `card-email-${teacher.id}` ? (
-                                                    <Check size={12} />
-                                                ) : (
-                                                    <Copy size={12} />
-                                                )}
-                                            </button>
-                                        </div>
-                                        {teacher.temporary_password && (
-                                            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
-                                                <span className="text-slate-500">
-                                                    Password:{' '}
-                                                    <code className="font-mono font-bold text-slate-800">
-                                                        {teacher.temporary_password}
-                                                    </code>
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        handleCopy(
-                                                            teacher.temporary_password,
-                                                            `card-pw-${teacher.id}`
-                                                        )
-                                                    }
-                                                    className="text-slate-500 hover:text-emerald-600 bg-transparent border-0 p-0.5 cursor-pointer shrink-0"
-                                                    title="Copy Password"
+                                            return (
+                                                <tr
+                                                    key={teacher.id}
+                                                    className="hover:bg-slate-50/60 transition-colors"
                                                 >
-                                                    {copiedKey === `card-pw-${teacher.id}` ? (
-                                                        <Check size={12} />
-                                                    ) : (
-                                                        <Copy size={12} />
-                                                    )}
-                                                </button>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* Qualified Subjects Pills */}
-                                    <div className="mt-3">
-                                        <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider mb-1.5">
-                                            Authorized Subjects ({qualifiedObjs.length})
-                                        </div>
-                                        {qualifiedObjs.length > 0 ? (
-                                            <div className="flex items-center gap-1 flex-wrap">
-                                                {qualifiedObjs.slice(0, 4).map((s) => (
-                                                    <span
-                                                        key={s.id}
-                                                        className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200"
-                                                    >
-                                                        {s.code} (G{s.grade_level})
-                                                    </span>
-                                                ))}
-                                                {qualifiedObjs.length > 4 && (
-                                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700">
-                                                        +{qualifiedObjs.length - 4} more
-                                                    </span>
-                                                )}
-                                            </div>
-                                        ) : (
-                                            <div className="text-[11px] text-slate-400 italic">
-                                                Department-wide ({teacher.specialization})
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* Mon-Fri Daily Class Cap Strip (Max 9/day) */}
-                                    <div className="mt-3.5 pt-3 border-t border-slate-100">
-                                        <div className="flex items-center justify-between text-[11px] mb-1.5">
-                                            <span className="font-bold text-slate-600">
-                                                Daily Load Cap (Max {dailyCap}/day)
-                                            </span>
-                                            <span className="font-extrabold text-slate-900">
-                                                {teacherSchedules.length} weekly classes
-                                            </span>
-                                        </div>
-                                        <div className="grid grid-cols-5 gap-1">
-                                            {DAYS.map((d) => {
-                                                const c = dailyCounts[d] || 0;
-                                                const full = c >= dailyCap;
-                                                return (
-                                                    <div
-                                                        key={d}
-                                                        className={`text-center py-1 rounded-lg text-[10px] font-bold border ${
-                                                            full
-                                                                ? 'bg-red-50 text-red-700 border-red-200'
-                                                                : c > 0
-                                                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                                  : 'bg-slate-50 text-slate-400 border-slate-200'
-                                                        }`}
-                                                    >
-                                                        <div>{d.slice(0, 3)}</div>
-                                                        <div className="font-extrabold">
-                                                            {c}/{dailyCap}
+                                                    <td className="py-3.5 px-4">
+                                                        <div className="font-semibold text-slate-900">
+                                                            {teacher.name}
                                                         </div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                </div>
+                                                        <div className="text-[11px] text-slate-400 mt-0.5">
+                                                            {teacher.position || 'Teacher I'} &middot; Grade{' '}
+                                                            {teacher.assigned_grade_level || (depts.includes('SHS') ? 11 : 7)}
+                                                        </div>
+                                                    </td>
 
-                                {/* Action Footer */}
-                                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setSelectedTeacherId(teacher.id);
-                                            setWorkspaceTab('allocations');
-                                        }}
-                                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-all cursor-pointer border-0"
-                                    >
-                                        <BookOpen size={14} />
-                                        <span>Assign Subjects</span>
-                                    </button>
+                                                    <td className="py-3.5 px-4 whitespace-nowrap">
+                                                        <span className="inline-block font-mono text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-md">
+                                                            {teacher.uuid || teacher.employee_id || '—'}
+                                                        </span>
+                                                    </td>
 
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setSelectedTeacherId(teacher.id);
-                                            setWorkspaceTab('schedule');
-                                        }}
-                                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all cursor-pointer border-0"
-                                        title="View Generated Timetable (Read-Only)"
-                                    >
-                                        <CalendarCheck size={14} />
-                                        <span>Schedule ({teacherSchedules.length})</span>
-                                    </button>
+                                                    <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
+                                                        {deptName}
+                                                    </td>
+
+                                                    <td className="py-3.5 px-4 text-slate-600 whitespace-nowrap">
+                                                        {teacher.specialization || 'General Education'}
+                                                    </td>
+
+                                                    <td className="py-3.5 px-4 whitespace-nowrap">
+                                                        {(() => {
+                                                            const advisoryClass = classes.find(
+                                                                (c) => Number(c.adviser_id) === Number(teacher.id)
+                                                            );
+                                                            if (advisoryClass) {
+                                                                return (
+                                                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                                                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                                                        Adviser &middot; {advisoryClass.name}
+                                                                    </span>
+                                                                );
+                                                            }
+                                                            return (
+                                                                <span
+                                                                    title={`Subject teacher (available to advise a Grade ${teacher.assigned_grade_level || (depts.includes('SHS') ? 11 : 7)} section)`}
+                                                                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200/80"
+                                                                >
+                                                                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
+                                                                    Subject teacher
+                                                                </span>
+                                                            );
+                                                        })()}
+                                                    </td>
+
+                                                    <td className="py-3.5 px-4 min-w-[140px]">
+                                                        <div className="text-xs font-semibold text-slate-800 tabular-nums">
+                                                            {weeklyHours} / {maxHrs} hrs
+                                                        </div>
+                                                        <div className="w-28 h-1.5 rounded-full bg-slate-100 overflow-hidden mt-1.5">
+                                                            <div
+                                                                className="h-full rounded-full bg-[#059669]"
+                                                                style={{ width: `${loadPct}%` }}
+                                                            />
+                                                        </div>
+                                                    </td>
+
+                                                    <td className="py-3.5 px-4 text-right whitespace-nowrap relative">
+                                                        {isSubAdmin ? (
+                                                            <span className="text-[11px] font-medium text-slate-400">
+                                                                View only
+                                                            </span>
+                                                        ) : (
+                                                        <div className="inline-flex items-center gap-2">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setSelectedTeacherId(teacher.id);
+                                                                    setWorkspaceTab('account');
+                                                                }}
+                                                                className="text-xs font-semibold text-[#059669] hover:text-[#047857] bg-transparent border-0 cursor-pointer"
+                                                            >
+                                                                Manage
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setOpenTeacherMenuId(isMenuOpen ? null : teacher.id)
+                                                                }
+                                                                aria-label="More actions"
+                                                                className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 bg-transparent border-0 cursor-pointer"
+                                                            >
+                                                                <MoreHorizontal size={15} />
+                                                            </button>
+                                                        </div>
+                                                        )}
+
+                                                        {isMenuOpen && (
+                                                            <div className="absolute right-4 top-11 w-44 bg-white border border-slate-200 rounded-xl shadow-lg p-1 z-30 text-left">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setOpenTeacherMenuId(null);
+                                                                        setSelectedTeacherId(teacher.id);
+                                                                        setWorkspaceTab('allocations');
+                                                                    }}
+                                                                    className="flex items-center gap-2 w-full px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg bg-transparent border-0 cursor-pointer"
+                                                                >
+                                                                    <BookOpen size={13} className="text-slate-400" />
+                                                                    <span>Assign subjects</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setOpenTeacherMenuId(null);
+                                                                        setSelectedTeacherId(teacher.id);
+                                                                        setWorkspaceTab('schedule');
+                                                                    }}
+                                                                    className="flex items-center gap-2 w-full px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg bg-transparent border-0 cursor-pointer"
+                                                                >
+                                                                    <CalendarCheck size={13} className="text-slate-400" />
+                                                                    <span>View schedule</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setOpenTeacherMenuId(null);
+                                                                        handleOpenEdit(teacher);
+                                                                    }}
+                                                                    className="flex items-center gap-2 w-full px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg bg-transparent border-0 cursor-pointer"
+                                                                >
+                                                                    <Edit size={13} className="text-slate-400" />
+                                                                    <span>Edit details</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setOpenTeacherMenuId(null);
+                                                                        handleDeleteTeacherAccount(teacher);
+                                                                    }}
+                                                                    className="flex items-center gap-2 w-full px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg bg-transparent border-0 cursor-pointer"
+                                                                >
+                                                                    <Trash2 size={13} />
+                                                                    <span>Delete</span>
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs text-slate-400">
+                        <span>
+                            Showing {filteredTeachers.length}{' '}
+                            {filteredTeachers.length === 1 ? 'teacher' : 'teachers'}
+                        </span>
+                        {filteredTeachers.length > TEACHER_PAGE_SIZE && (
+                            <Pagination
+                                currentPage={teacherPage}
+                                totalItems={filteredTeachers.length}
+                                pageSize={TEACHER_PAGE_SIZE}
+                                onPageChange={setTeacherPage}
+                            />
+                        )}
+                    </div>
+
+                    {/* Amber Callout when a teacher has no teaching subjects assigned (Exact Figma) */}
+                    {teacherNeedingSubjects && (
+                        <div className="bg-[#FFFBEB] border border-amber-200/90 rounded-xl p-5 space-y-3">
+                            <div>
+                                <div className="text-sm font-bold text-amber-900">
+                                    Teaching subjects need to be assigned
                                 </div>
+                                <p className="text-xs text-amber-800/85 mt-1 mb-0">
+                                    {teacherNeedingSubjects.name} has no teaching subjects assigned. Add subjects before creating class periods.
+                                </p>
                             </div>
-                        );
-                    })}
-                </div>
-                <Pagination
-                    currentPage={teacherPage}
-                    totalItems={filteredTeachers.length}
-                    pageSize={TEACHER_PAGE_SIZE}
-                    onPageChange={setTeacherPage}
-                />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSelectedTeacherId(teacherNeedingSubjects.id);
+                                    setWorkspaceTab('allocations');
+                                }}
+                                className="px-4 py-2 rounded-lg bg-white hover:bg-amber-50 text-slate-800 border border-slate-200 text-xs font-semibold cursor-pointer transition-colors"
+                            >
+                                Assign subjects
+                            </button>
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -2180,7 +2004,7 @@ export default function TeacherManagement({
                             type="button"
                             onClick={() => setIsModalOpen(false)}
                             disabled={saving}
-                            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 border-0 cursor-pointer disabled:opacity-50"
+                            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
                         >
                             Cancel
                         </button>
@@ -2207,10 +2031,10 @@ export default function TeacherManagement({
                                 </div>
                             )}
 
-                            {/* 1. Identity & Login Credentials */}
+                            {/* 1. Teacher Info & Login */}
                             <div>
                                 <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-3">
-                                    1. Faculty Identity &amp; Portal Login Credentials
+                                    1. Teacher Info &amp; Login
                                 </h4>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div>
@@ -2230,21 +2054,17 @@ export default function TeacherManagement({
                                     </div>
 
                                     <div>
-                                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                                            Employee ID *
+                                        <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                                            <Lock size={12} className="text-emerald-600" />
+                                            <span>Teacher ID (Auto-Generated)</span>
                                         </label>
                                         <input
                                             type="text"
-                                            required
-                                            placeholder="e.g. SRNHS-T-2026-001"
-                                            value={formData.employee_id}
-                                            onChange={(e) =>
-                                                setFormData({
-                                                    ...formData,
-                                                    employee_id: e.target.value,
-                                                })
-                                            }
-                                            className="w-full px-3.5 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
+                                            readOnly
+                                            disabled
+                                            placeholder="Auto-generated on save"
+                                            value={editingTeacher ? (editingTeacher.uuid || editingTeacher.employee_id || '') : ''}
+                                            className="w-full px-3.5 py-2 text-xs font-mono bg-slate-100 text-slate-600 border border-slate-200 rounded-xl outline-none cursor-not-allowed"
                                         />
                                     </div>
 
@@ -2300,10 +2120,10 @@ export default function TeacherManagement({
                                 </div>
                             </div>
 
-                            {/* 2. Department Assignment & Cross-Department Transfer */}
+                            {/* 2. Department & Grade Level */}
                             <div>
                                 <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-3">
-                                    2. Department Assignment &amp; Grade Scope (RBAC Isolation)
+                                    2. Department &amp; Grade Level
                                 </h4>
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
                                     <button
@@ -2463,10 +2283,10 @@ export default function TeacherManagement({
                                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2.5">
                                     <div>
                                         <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider m-0">
-                                            3. Authorized Subjects ({formData.qualified_subject_ids.length} Selected)
+                                            3. Assigned Subjects ({formData.qualified_subject_ids.length} Selected)
                                         </h4>
                                         <p className="text-[11px] text-slate-500 mt-0.5 mb-0">
-                                            Only selected subjects will appear when scheduling this teacher.
+                                            Only selected subjects can be assigned to this teacher.
                                         </p>
                                     </div>
 
@@ -2534,10 +2354,10 @@ export default function TeacherManagement({
                                 </div>
                             </div>
 
-                            {/* 4. RBAC Permissions */}
+                            {/* 4. Teacher Roles */}
                             <div>
                                 <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-2.5">
-                                    4. System Access Permissions (RBAC)
+                                    4. Teacher Roles
                                 </h4>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     {[

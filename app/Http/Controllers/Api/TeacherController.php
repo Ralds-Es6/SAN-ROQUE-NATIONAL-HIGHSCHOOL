@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\SchoolIdGenerator;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\TeachingLoad;
@@ -12,6 +13,7 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class TeacherController extends Controller
 {
@@ -32,6 +34,7 @@ class TeacherController extends Controller
         if ($search = $request->query('search')) {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('uuid', 'like', "%{$search}%")
                   ->orWhere('employee_id', 'like', "%{$search}%")
                   ->orWhere('email', 'like', "%{$search}%")
                   ->orWhere('position', 'like', "%{$search}%")
@@ -69,7 +72,8 @@ class TeacherController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'employee_id' => ['required', 'string', 'max:50', 'unique:teachers,employee_id'],
+            'uuid' => ['nullable', 'string', 'max:50', 'unique:teachers,uuid'],
+            'employee_id' => ['nullable', 'string', 'max:50', 'unique:teachers,employee_id'],
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:teachers,email'],
             'password' => ['nullable', 'string', 'min:4', 'max:100'],
@@ -85,6 +89,10 @@ class TeacherController extends Controller
             'max_classes_per_day' => ['nullable', 'integer', 'min:1', 'max:9'],
         ]);
 
+        $generatedUuid = !empty($validated['uuid'])
+            ? $validated['uuid']
+            : SchoolIdGenerator::generate('teacher', $validated['name']);
+        $effectiveEmployeeId = !empty($validated['employee_id']) ? $validated['employee_id'] : $generatedUuid;
         $plainPassword = !empty($validated['password']) ? $validated['password'] : 'password123';
         $primaryDept = strtoupper($validated['department'] ?? ((int) ($validated['assigned_grade_level'] ?? 7) >= 11 ? 'SHS' : 'JHS'));
         $departmentsList = !empty($validated['departments']) && is_array($validated['departments'])
@@ -117,8 +125,9 @@ class TeacherController extends Controller
         );
 
         $teacher = Teacher::create([
+            'uuid' => $generatedUuid,
             'user_id' => $user->id,
-            'employee_id' => $validated['employee_id'],
+            'employee_id' => $effectiveEmployeeId,
             'name' => $validated['name'],
             'email' => $validated['email'],
             'contact_number' => $validated['contact_number'] ?? null,
@@ -164,7 +173,7 @@ class TeacherController extends Controller
         return response()->json([
             'success' => true,
             'status' => 'success',
-            'message' => 'Faculty profile, RBAC permissions, and login credentials created successfully.',
+            'message' => 'Faculty profile, role permissions, and login credentials created successfully.',
             'data' => $this->enrichTeacherPayload($teacher, $allSubjectsById),
         ], 201);
     }
@@ -196,8 +205,8 @@ class TeacherController extends Controller
      */
     public function update(Request $request, Teacher $teacher): JsonResponse
     {
+        // Note: uuid and employee_id identity are immutable once generated
         $validated = $request->validate([
-            'employee_id' => ['sometimes', 'string', 'max:50', 'unique:teachers,employee_id,' . $teacher->id],
             'name' => ['sometimes', 'string', 'max:255'],
             'email' => ['sometimes', 'email', 'max:255', 'unique:teachers,email,' . $teacher->id],
             'password' => ['nullable', 'string', 'min:4', 'max:100'],
@@ -327,7 +336,7 @@ class TeacherController extends Controller
             TeacherRbacLog::create([
                 'teacher_id' => $teacher->id,
                 'action_type' => 'permission_update',
-                'summary' => 'Updated RBAC access permissions and faculty role privileges.',
+                'summary' => 'Updated role.',
                 'previous_state' => $oldPerms,
                 'new_state' => $newPerms,
                 'performed_by' => $actor,
@@ -340,7 +349,7 @@ class TeacherController extends Controller
         return response()->json([
             'success' => true,
             'status' => 'success',
-            'message' => 'Faculty RBAC profile and assignments updated successfully.',
+            'message' => 'Faculty role profile and assignments updated successfully.',
             'data' => $this->enrichTeacherPayload($teacher, $allSubjectsById),
         ]);
     }
@@ -363,36 +372,38 @@ class TeacherController extends Controller
     }
 
     /**
-     * Helper to attach computed RBAC, daily class counts, and qualified subject models.
+     * Helper to compute per-day and weekly teaching loads (hours & classes) + qualified subjects.
      */
     private function enrichTeacherPayload(Teacher $teacher, $allSubjectsById): Teacher
     {
         $schedules = $teacher->schedules ?? collect();
-        $loads = $teacher->teachingLoads ?? collect();
+        $days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+        $dailyCounts = array_fill_keys($days, 0);
+        $dailyHours = array_fill_keys($days, 0.0);
 
-        // Calculate hours from both schedules and teachingLoads
-        $scheduledCount = $schedules->count();
-        $assignedHours = max($loads->sum('teaching_hours'), $scheduledCount);
-        $maxHours = $teacher->max_weekly_hours ?: 30;
-
-        $teacher->assigned_hours = $assignedHours;
-        $teacher->utilization_percentage = round(($assignedHours / $maxHours) * 100, 1);
-        $teacher->is_overloaded = $assignedHours > $maxHours;
-
-        // Daily session counts (Monday - Friday) to monitor the 9 classes/day limit
-        $dailyCounts = [
-            'Monday' => 0,
-            'Tuesday' => 0,
-            'Wednesday' => 0,
-            'Thursday' => 0,
-            'Friday' => 0,
-        ];
         foreach ($schedules as $s) {
             if (isset($dailyCounts[$s->day_of_week])) {
                 $dailyCounts[$s->day_of_week]++;
+                $startParts = explode(':', substr(trim((string) $s->start_time), 0, 5));
+                $endParts = explode(':', substr(trim((string) $s->end_time), 0, 5));
+                if (count($startParts) >= 2 && count($endParts) >= 2) {
+                    $startMins = ((int) $startParts[0]) * 60 + (int) $startParts[1];
+                    $endMins = ((int) $endParts[0]) * 60 + (int) $endParts[1];
+                    if ($endMins > $startMins) {
+                        $dailyHours[$s->day_of_week] = round($dailyHours[$s->day_of_week] + (($endMins - $startMins) / 60), 2);
+                    }
+                }
             }
         }
+
+        $weeklyHours = round(array_sum($dailyHours), 2);
+        $weeklyClasses = array_sum($dailyCounts);
+
         $teacher->daily_schedule_counts = $dailyCounts;
+        $teacher->daily_hours = $dailyHours;
+        $teacher->weekly_hours = $weeklyHours;
+        $teacher->weekly_classes = $weeklyClasses;
+        $teacher->assigned_hours = $weeklyHours;
         $teacher->max_daily_count = max($dailyCounts);
 
         // Resolve qualified subjects array (preferring teacher_subjects pivot, falling back to legacy JSON array)

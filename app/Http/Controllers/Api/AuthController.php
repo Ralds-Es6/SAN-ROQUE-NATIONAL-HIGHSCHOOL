@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,15 +13,49 @@ use Illuminate\Support\Facades\Hash;
 class AuthController extends Controller
 {
     /**
-     * Authenticate user with strict Role-Based Access Control (RBAC).
-     * Verifies both credentials AND matching portal role.
+     * Private Administrator Portal Login Endpoint.
+     */
+    public function adminLogin(Request $request): JsonResponse
+    {
+        return $this->authenticateForRole($request, 'admin');
+    }
+
+    /**
+     * Private Teacher Portal Login Endpoint.
+     */
+    public function teacherLogin(Request $request): JsonResponse
+    {
+        return $this->authenticateForRole($request, 'teacher');
+    }
+
+    /**
+     * Private Student Portal Login Endpoint.
+     */
+    public function studentLogin(Request $request): JsonResponse
+    {
+        return $this->authenticateForRole($request, 'student');
+    }
+
+    /**
+     * Legacy shared login endpoint — strictly requires expected_role to prevent cross-portal probing.
      */
     public function login(Request $request): JsonResponse
+    {
+        $request->validate([
+            'expected_role' => ['required', 'string', 'in:admin,teacher,student'],
+        ]);
+
+        return $this->authenticateForRole($request, $request->input('expected_role'));
+    }
+
+    /**
+     * Core role-isolated authentication helper.
+     */
+    private function authenticateForRole(Request $request, string $requiredRole): JsonResponse
     {
         $credentials = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
-            'expected_role' => ['nullable', 'string', 'in:admin,teacher,student'],
         ]);
 
         $user = User::where('email', $credentials['email'])->first();
@@ -34,7 +69,42 @@ class AuthController extends Controller
             ], 422);
         }
 
-        // 2. Account Status Check (Active vs Pending / Suspended / Rejected)
+        // 2. Enforce Strict Portal Role Isolation
+        if ($user->role !== $requiredRole) {
+            return response()->json([
+                'success' => false,
+                'status' => 'role_mismatch',
+                'message' => sprintf(
+                    'Access Denied. This login gateway is restricted to %s accounts only.',
+                    ucfirst($requiredRole)
+                ),
+            ], 403);
+        }
+
+        // 2.5. Portal Maintenance Mode Check (Blocks Teacher/Student logins when enabled; Admin always allowed)
+        if ($requiredRole === 'teacher' && SystemSetting::getBool('teacher_maintenance', false)) {
+            $notice = trim((string) SystemSetting::getValue('login_notice', ''));
+            return response()->json([
+                'success' => false,
+                'status' => 'maintenance',
+                'message' => $notice !== ''
+                    ? $notice
+                    : 'The Teacher Portal is currently under scheduled maintenance. Please try again later.',
+            ], 403);
+        }
+
+        if ($requiredRole === 'student' && SystemSetting::getBool('student_maintenance', false)) {
+            $notice = trim((string) SystemSetting::getValue('login_notice', ''));
+            return response()->json([
+                'success' => false,
+                'status' => 'maintenance',
+                'message' => $notice !== ''
+                    ? $notice
+                    : 'The Student Portal is currently under scheduled maintenance. Please try again later.',
+            ], 403);
+        }
+
+        // 3. Account Status Check (Active vs Pending / Suspended / Rejected)
         if ($user->account_status === 'suspended') {
             return response()->json([
                 'success' => false,
@@ -165,10 +235,19 @@ class AuthController extends Controller
     }
 
     /**
-     * Quick role switcher for evaluator convenience (Admin, Teacher, Student).
+     * Quick role switcher restricted strictly to authenticated Admin sessions.
      */
     public function switchDemoUser(Request $request): JsonResponse
     {
+        $currentUser = Auth::user();
+        if (!$currentUser || $currentUser->role !== 'admin') {
+            return response()->json([
+                'success' => false,
+                'status' => 'forbidden',
+                'message' => 'Access Denied. Only an authenticated Administrator can switch portal sessions.',
+            ], 403);
+        }
+
         $role = $request->input('role', 'admin');
         
         $user = User::where('role', $role)->first();

@@ -21,7 +21,14 @@ import StudentPortal from './pages/student/StudentPortal';
 import StudentProvisioningPage from './pages/admin/StudentProvisioningPage';
 import FirstTimePasswordChangeModal from './components/modals/FirstTimePasswordChangeModal';
 import ReportsPage from './pages/admin/ReportsPage';
+import AdminSettingsPage from './pages/admin/AdminSettingsPage';
 import Sidebar from './components/Sidebar';
+
+const PRIVATE_LOGIN_ROUTES = {
+    admin: '/portal/srnhs-admin',
+    teacher: '/portal/srnhs-faculty',
+    student: '/portal/srnhs-student',
+};
 
 function AppContent() {
     // Current user session & role
@@ -40,33 +47,17 @@ function AppContent() {
     const [loading, setLoading] = useState(true);
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-    const [isDarkMode, setIsDarkMode] = useState(() => {
-        try {
-            return localStorage.getItem('srnhs_theme_mode') === 'dark';
-        } catch {
-            return false;
-        }
-    });
 
-    // Sync AMOLED Dark Mode class onto <html> and <body>
+    // Ensure clean light mode on mount
     useEffect(() => {
-        if (isDarkMode) {
-            document.documentElement.classList.add('dark');
-            document.body.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
-            document.body.classList.remove('dark');
-        }
+        document.documentElement.classList.remove('dark');
+        document.body.classList.remove('dark');
         try {
-            localStorage.setItem('srnhs_theme_mode', isDarkMode ? 'dark' : 'light');
+            localStorage.removeItem('srnhs_theme_mode');
         } catch {
             // ignore storage errors
         }
-    }, [isDarkMode]);
-
-    const handleToggleDarkMode = () => {
-        setIsDarkMode(prev => !prev);
-    };
+    }, []);
 
     // Client-side Navigation helper
     const navigate = (path) => {
@@ -110,12 +101,14 @@ function AppContent() {
                 const nData = nRes.status === 'fulfilled' && Array.isArray(nRes.value) ? nRes.value : [];
                 const wData = wRes.status === 'fulfilled' && wRes.value ? wRes.value : {
                     total_teachers: tData.length,
+                    total_students: 0,
+                    enrolled_students: 0,
+                    unassigned_students: 0,
                     total_classes: cData.length,
+                    total_subjects: sData.length,
                     total_schedules: schData.length,
                     total_teaching_hours: 0,
-                    overloaded_teachers: 0,
-                    underload_teachers: tData.length,
-                    normal_load_teachers: 0,
+                    weekly_day_distribution: [],
                     teacher_summaries: [],
                 };
 
@@ -178,34 +171,26 @@ function AppContent() {
         }
     }, [refreshData]);
 
-    // Ensure authenticated users on matching /login routes are redirected to their dashboard,
-    // and auto-switch role when navigating directly to /admin/*, /teacher/*, or /student/*
+    // Ensure authenticated users visiting their own private login route are redirected to their dashboard
     useEffect(() => {
         if (!currentUser) return;
 
-        if (currentPath === '/login' || currentPath === `/${currentUser.role}/login` || currentPath === `/${currentUser.role}`) {
+        const ownPrivateLogin = PRIVATE_LOGIN_ROUTES[currentUser.role];
+        if (
+            currentPath === '/login' ||
+            currentPath === ownPrivateLogin ||
+            currentPath === `/${currentUser.role}/login` ||
+            currentPath === `/${currentUser.role}`
+        ) {
             const target = `/${currentUser.role}/dashboard`;
             window.history.replaceState({}, '', target);
             setCurrentPath(target);
-            return;
         }
+    }, [currentUser, currentPath]);
 
-        if (currentPath.endsWith('/login')) {
-            return;
-        }
-
-        if ((currentPath === '/teacher' || currentPath.startsWith('/teacher/')) && currentUser.role !== 'teacher' && !isRefreshing) {
-            handleSwitchRole('teacher', currentPath === '/teacher' ? '/teacher/dashboard' : currentPath);
-        } else if ((currentPath === '/student' || currentPath.startsWith('/student/')) && currentUser.role !== 'student' && !isRefreshing) {
-            handleSwitchRole('student', currentPath === '/student' ? '/student/dashboard' : currentPath);
-        } else if ((currentPath === '/admin' || currentPath.startsWith('/admin/')) && currentUser.role !== 'admin' && !isRefreshing) {
-            handleSwitchRole('admin', currentPath === '/admin' ? '/admin/dashboard' : currentPath);
-        }
-    }, [currentUser, currentPath, isRefreshing, handleSwitchRole]);
-
-    // Logout
+    // Logout -> redirects strictly back to that role's isolated private login route
     const handleLogout = async () => {
-        const prevRole = currentUser?.role || 'admin';
+        const prevRole = currentUser?.role || 'student';
         try {
             await srnhsApi.logout();
         } catch (err) {
@@ -213,7 +198,7 @@ function AppContent() {
         }
         setCurrentUser(null);
         notify.info('Logged Out', 'You have been safely signed out of your session.');
-        navigate(`/${prevRole}/login`);
+        navigate(PRIVATE_LOGIN_ROUTES[prevRole] || PRIVATE_LOGIN_ROUTES.student);
     };
 
     // Actions for Admin operations
@@ -229,6 +214,17 @@ function AppContent() {
             await refreshData(true);
         } catch (err) {
             notify.error('Action Failed', err.message || 'Unable to save teacher record.');
+            throw err;
+        }
+    };
+
+    const handleDeleteTeacher = async (teacher) => {
+        try {
+            await srnhsApi.deleteTeacher(teacher.id);
+            notify.success('Teacher Deleted', `${teacher.name}'s account has been removed.`);
+            await refreshData(true);
+        } catch (err) {
+            notify.error('Action Failed', err.message || 'Unable to delete teacher record.');
             throw err;
         }
     };
@@ -255,33 +251,48 @@ function AppContent() {
                 onQuickLogin={handleLogin} 
                 currentUser={currentUser} 
                 onLogout={handleLogout}
-                isDarkMode={isDarkMode}
-                onToggleDarkMode={handleToggleDarkMode}
             />
         );
     }
 
-    // Explicit Login Page routes
-    if (!currentUser && (currentPath === '/teacher/login' || currentPath === '/teacher')) {
-        return <TeacherLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
+    // Isolated Private Login Routes (Each role has its own dedicated private login path)
+    if (currentPath === PRIVATE_LOGIN_ROUTES.admin) {
+        if (currentUser && currentUser.role === 'admin') {
+            window.history.replaceState({}, '', '/admin/dashboard');
+        } else {
+            return <AdminLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
+        }
     }
-    if (!currentUser && (currentPath === '/student/login' || currentPath === '/student')) {
-        return <StudentLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
+    if (currentPath === PRIVATE_LOGIN_ROUTES.teacher) {
+        if (currentUser && currentUser.role === 'teacher') {
+            window.history.replaceState({}, '', '/teacher/dashboard');
+        } else {
+            return <TeacherLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
+        }
     }
-    if (!currentUser && (currentPath === '/admin/login' || currentPath === '/admin' || currentPath === '/login')) {
-        return <AdminLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
+    if (currentPath === PRIVATE_LOGIN_ROUTES.student || currentPath === '/student/login' || currentPath === '/login') {
+        if (currentUser && currentUser.role === 'student') {
+            window.history.replaceState({}, '', '/student/schedule');
+        } else if (!currentUser) {
+            return <StudentLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
+        } else {
+            return <StudentLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
+        }
     }
 
-    // Unauthenticated guard for protected routes
+    // Unauthenticated guard for protected portal routes — NEVER expose Admin/Teacher login forms on generic /admin or /teacher paths
     if (!currentUser) {
-        if (currentPath.startsWith('/teacher')) {
-            return <TeacherLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
+        if (currentPath.startsWith('/admin') || currentPath.startsWith('/teacher')) {
+            return (
+                <AccessDeniedPage
+                    currentUser={null}
+                    attemptedPath={currentPath}
+                    onReturnToDashboard={() => navigate('/')}
+                />
+            );
         }
         if (currentPath.startsWith('/student')) {
             return <StudentLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
-        }
-        if (currentPath.startsWith('/admin')) {
-            return <AdminLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
         }
         return (
             <LandingPage 
@@ -289,25 +300,16 @@ function AppContent() {
                 onQuickLogin={handleLogin} 
                 currentUser={null} 
                 onLogout={handleLogout} 
-                isDarkMode={isDarkMode}
-                onToggleDarkMode={handleToggleDarkMode}
             />
         );
     }
 
-    if (currentUser && currentPath.endsWith('/login')) {
-        if (currentPath === '/teacher/login' && currentUser.role !== 'teacher') {
-            return <TeacherLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
-        }
-        if (currentPath === '/student/login' && currentUser.role !== 'student') {
-            return <StudentLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
-        }
-        if (currentPath === '/admin/login' && currentUser.role !== 'admin') {
-            return <AdminLoginPage onLogin={handleLogin} onNavigatePortal={navigate} />;
-        }
-    }
-
-    const resolvedPath = (currentPath === '/login' || currentPath === `/${currentUser.role}/login` || currentPath === `/${currentUser.role}`)
+    const resolvedPath = (
+        currentPath === '/login' ||
+        currentPath === PRIVATE_LOGIN_ROUTES[currentUser.role] ||
+        currentPath === `/${currentUser.role}/login` ||
+        currentPath === `/${currentUser.role}`
+    )
         ? `/${currentUser.role}/dashboard`
         : currentPath;
 
@@ -321,10 +323,12 @@ function AppContent() {
         (isStudentRoute && currentUser.role !== 'student')
     ) {
         return (
-            <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#0F172A', color: '#FFFFFF' }}>
-                <div className="spinner" style={{ width: '40px', height: '40px', borderColor: '#059669', borderTopColor: 'transparent', marginBottom: '1rem' }}></div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#94A3B8' }}>Switching portal session...</div>
-            </div>
+            <AccessDeniedPage
+                currentUser={currentUser}
+                attemptedPath={currentPath}
+                onReturnToDashboard={() => navigate(`/${currentUser.role}/dashboard`)}
+                onLogout={handleLogout}
+            />
         );
     }
 
@@ -334,13 +338,18 @@ function AppContent() {
     if (currentPath.startsWith('/admin/')) {
         const sub = currentPath.replace('/admin/', '');
         if (sub.startsWith('students/classroom/') || sub.startsWith('classrooms/')) {
-            activeAdminTab = 'students';
+            activeAdminTab = 'classrooms';
             const parts = sub.split('/');
             selectedClassroomId = parseInt(parts[parts.length - 1], 10) || null;
-        } else if (sub.startsWith('schedules')) {
-            // Consolidated into Classroom Management
-            activeAdminTab = 'students';
-        } else if (['dashboard', 'teachers', 'teacher-rbac', 'subjects', 'students', 'notifications', 'reports'].includes(sub)) {
+        } else if (sub === 'classrooms') {
+            activeAdminTab = 'classrooms';
+        } else if (sub.startsWith('schedules/')) {
+            activeAdminTab = 'schedules';
+            const parts = sub.split('/');
+            selectedClassroomId = parseInt(parts[parts.length - 1], 10) || null;
+        } else if (sub === 'schedules') {
+            activeAdminTab = 'schedules';
+        } else if (['dashboard', 'teachers', 'teacher-rbac', 'subjects', 'students', 'notifications', 'reports', 'settings'].includes(sub)) {
             activeAdminTab = sub;
         }
     }
@@ -349,17 +358,19 @@ function AppContent() {
     let activeTeacherTab = 'dashboard';
     if (currentPath.startsWith('/teacher/')) {
         const sub = currentPath.replace('/teacher/', '');
-        if (['dashboard', 'schedule', 'loads', 'students'].includes(sub)) {
-            activeTeacherTab = sub;
+        if (['dashboard', 'classes', 'schedule', 'loads', 'students'].includes(sub)) {
+            activeTeacherTab = sub === 'loads' || sub === 'students' ? 'classes' : sub;
         }
     }
 
     // Active Tab for Student
-    let activeStudentTab = 'dashboard';
+    let activeStudentTab = 'schedule';
     if (currentPath.startsWith('/student/')) {
         const sub = currentPath.replace('/student/', '');
-        if (['dashboard', 'schedule', 'subjects', 'classroom'].includes(sub)) {
-            activeStudentTab = sub;
+        if (sub === 'subjects') {
+            activeStudentTab = 'subjects';
+        } else {
+            activeStudentTab = 'schedule';
         }
     }
 
@@ -394,8 +405,6 @@ function AppContent() {
                     isOpenMobile={isMobileSidebarOpen}
                     onCloseMobile={() => setIsMobileSidebarOpen(false)}
                     onLogout={handleLogout}
-                    isDarkMode={isDarkMode}
-                    onToggleDarkMode={handleToggleDarkMode}
                 />
             )}
 
@@ -405,14 +414,15 @@ function AppContent() {
                     currentUser={currentUser}
                     activeTab={activeTabForRole}
                     onNavigateTab={handleNavigateTab}
-                    onSwitchRole={handleSwitchRole}
                     onRefresh={() => refreshData(true)}
                     isRefreshing={isRefreshing}
                     onLogout={handleLogout}
                     onNavigateLanding={() => navigate('/')}
                     onToggleMobileSidebar={() => setIsMobileSidebarOpen(prev => !prev)}
-                    isDarkMode={isDarkMode}
-                    onToggleDarkMode={handleToggleDarkMode}
+                    notifications={notifications}
+                    teachers={teachers}
+                    classes={classes}
+                    subjects={subjects}
                 />
 
                 <main className="content-area">
@@ -436,6 +446,9 @@ function AppContent() {
                             {activeAdminTab === 'dashboard' && (
                                 <AdminDashboard 
                                     workloadData={workloadData} 
+                                    teachers={teachers}
+                                    classes={classes}
+                                    subjects={subjects}
                                     schedules={schedules}
                                     loading={loading}
                                     onNavigate={(tab) => navigate(`/admin/${tab}`)}
@@ -450,8 +463,10 @@ function AppContent() {
                                     subjects={subjects}
                                     schedules={schedules}
                                     loading={loading}
+                                    isSubAdmin={Boolean(currentUser?.is_sub_admin)}
                                     initialView={activeAdminTab === 'teacher-rbac' ? 'rbac' : 'directory'}
                                     onSaveTeacher={handleSaveTeacher}
+                                    onDeleteTeacher={handleDeleteTeacher}
                                     onRefresh={() => refreshData(true)}
                                 />
                             )}
@@ -459,21 +474,41 @@ function AppContent() {
                             {activeAdminTab === 'subjects' && (
                                 <SubjectsMasterlistPage 
                                     allSubjects={subjects}
+                                    isSubAdmin={Boolean(currentUser?.is_sub_admin)}
                                     onRefreshGlobalSubjects={() => refreshData(true)}
                                 />
                             )}
 
-                            {activeAdminTab === 'students' && (
+                            {(activeAdminTab === 'students' || activeAdminTab === 'classrooms' || activeAdminTab === 'schedules') && (
                                 <StudentProvisioningPage 
+                                    pageMode={activeAdminTab}
+                                    isSubAdmin={Boolean(currentUser?.is_sub_admin)}
                                     classes={classes}
                                     teachers={teachers}
                                     subjects={subjects}
                                     schedules={schedules}
                                     selectedClassroomId={selectedClassroomId}
-                                    onSelectClassroom={(id) => navigate(id ? `/admin/students/classroom/${id}` : '/admin/students')}
+                                    onSelectClassroom={(id) => {
+                                        if (activeAdminTab === 'schedules') {
+                                            navigate(id ? `/admin/schedules/${id}` : '/admin/schedules');
+                                        } else {
+                                            navigate(id ? `/admin/classrooms/${id}` : '/admin/classrooms');
+                                        }
+                                    }}
                                     onNavigate={(tab) => navigate(`/admin/${tab}`)}
                                     onRefreshData={() => refreshData(true)}
                                 />
+                            )}
+
+                            {activeAdminTab === 'settings' && (
+                                currentUser?.is_sub_admin ? (
+                                    <AccessDeniedPage
+                                        currentUser={currentUser}
+                                        onNavigate={navigate}
+                                    />
+                                ) : (
+                                    <AdminSettingsPage />
+                                )
                             )}
 
                             {activeAdminTab === 'reports' && (

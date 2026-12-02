@@ -21,6 +21,7 @@ import {
 import Badge from '../Badge';
 import StandardModal from '../modals/StandardModal';
 import DynamicKanbanTimetable, { DAYS_OF_WEEK, formatTime12h } from './DynamicKanbanTimetable';
+import { getEnrollmentStatusMeta } from '../../utils/enrollmentStatus';
 
 /**
  * ClassroomDetailsModal
@@ -241,7 +242,7 @@ export default function ClassroomDetailsModal({
                                         <MapPin size={15} className="text-emerald-700" />
                                         <span>Room Details</span>
                                     </h3>
-                                    <div className="grid grid-cols-2 gap-4 text-xs">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                                         <div>
                                             <span className="block text-[10px] font-extrabold uppercase text-emerald-700">Room / Venue</span>
                                             <span className="font-bold text-slate-900 text-sm mt-0.5 block">
@@ -254,7 +255,7 @@ export default function ClassroomDetailsModal({
                                                 {classroom.shift || 'Whole Day Shift'}
                                             </span>
                                         </div>
-                                        <div className="col-span-2 pt-2 border-t border-emerald-200/60">
+                                        <div className="sm:col-span-2 pt-2 border-t border-emerald-200/60">
                                             <div className="flex items-center justify-between text-xs font-bold mb-1.5">
                                                 <span className="text-emerald-900">Total Students Enrolled</span>
                                                 <span className="text-emerald-950 font-black">
@@ -277,7 +278,7 @@ export default function ClassroomDetailsModal({
                                         <Layers size={15} className="text-emerald-700" />
                                         <span>Section Information</span>
                                     </h3>
-                                    <div className="grid grid-cols-2 gap-4 text-xs">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                                         <div>
                                             <span className="block text-[10px] font-extrabold uppercase text-emerald-700">Section Name</span>
                                             <span className="font-bold text-slate-900 text-sm mt-0.5 block">
@@ -369,7 +370,7 @@ export default function ClassroomDetailsModal({
                     {activeSection === 'students' && (
                         <div className="space-y-4">
                             <div className="flex items-center justify-between flex-wrap gap-3">
-                                <div className="relative min-w-[260px] flex-1 max-w-sm">
+                                <div className="relative w-full sm:w-auto sm:min-w-[240px] flex-1 sm:max-w-sm">
                                     <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                                     <input
                                         type="text"
@@ -407,7 +408,7 @@ export default function ClassroomDetailsModal({
                             ) : (
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     {filteredStudents.map((s) => {
-                                        const status = s.user?.account_status || s.status || 'active';
+                                        const statusMeta = getEnrollmentStatusMeta(s, true);
                                         return (
                                             <div
                                                 key={s.id}
@@ -432,9 +433,10 @@ export default function ClassroomDetailsModal({
                                                         </div>
                                                     </div>
 
-                                                    <Badge variant={status === 'active' || status === 'enrolled' ? 'success' : 'warning'}>
-                                                        {status === 'active' ? 'Enrolled' : status}
-                                                    </Badge>
+                                                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${statusMeta.badgeClass}`}>
+                                                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`} />
+                                                        {statusMeta.label}
+                                                    </span>
                                                 </div>
 
                                                 <div className="pt-2.5 border-t border-emerald-100 flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-600">

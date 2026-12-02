@@ -3,8 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\SchoolClass;
+use App\Support\SchoolIdGenerator;
 use App\Models\Schedule;
+use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Teacher;
 use App\Models\TeachingLoad;
@@ -14,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class StudentProvisioningController extends Controller
@@ -26,49 +28,98 @@ class StudentProvisioningController extends Controller
         'School-issued identification',
         'Enrollment-related document',
         'Other valid school-approved supporting documentation',
+        'System Provisioned',
     ];
 
     /**
-     * List all provisioned students with search, section filter, and metadata.
+     * List provisioned students with search, section/subject/schedule filters, and strict RBAC scoping.
      */
     public function index(Request $request): JsonResponse
     {
         $user = Auth::user() ?? $request->user();
-        $query = Student::with(['schoolClass', 'user', 'verifiedBy']);
+        $isTeacher = $user && $user->role === 'teacher';
 
-        // Strict RBAC: If authenticated user is a teacher, restrict view exclusively to students in their managed classes
-        if ($user && $user->role === 'teacher') {
+        $query = $isTeacher
+            ? Student::with(['schoolClass', 'user'])
+            : Student::with(['schoolClass', 'user', 'verifiedBy']);
+
+        // Strict RBAC: If authenticated user is a teacher, restrict view exclusively to students in their assigned classes
+        if ($isTeacher) {
             $teacher = Teacher::where('user_id', $user->id)->first()
                 ?? Teacher::where('email', $user->email)->first();
 
-            if ($teacher) {
-                $teachingClassIds = Schedule::where('teacher_id', $teacher->id)->pluck('school_class_id')->toArray();
-                $loadClassIds = TeachingLoad::where('teacher_id', $teacher->id)->pluck('school_class_id')->toArray();
-                $advisingClassIds = SchoolClass::where('adviser_id', $teacher->id)->pluck('id')->toArray();
-                $managedClassIds = array_values(array_unique(array_merge($teachingClassIds, $loadClassIds, $advisingClassIds)));
+            if (!$teacher) {
+                return response()->json([
+                    'success' => true,
+                    'data' => [],
+                    'meta' => [
+                        'current_page' => 1,
+                        'last_page' => 1,
+                        'per_page' => 20,
+                        'total' => 0,
+                    ],
+                ]);
+            }
 
-                $query->whereIn('school_class_id', $managedClassIds);
-            } else {
+            $teachingClassIds = Schedule::where('teacher_id', $teacher->id)->pluck('school_class_id')->toArray();
+            $loadClassIds = TeachingLoad::where('teacher_id', $teacher->id)->pluck('school_class_id')->toArray();
+            $advisingClassIds = SchoolClass::where('adviser_id', $teacher->id)->pluck('id')->toArray();
+            $allowedClassIds = array_values(array_unique(array_filter(array_merge($teachingClassIds, $loadClassIds, $advisingClassIds))));
+
+            // Optional Filter by Subject (only classes where this teacher teaches that subject)
+            if ($subjectId = $request->input('subject_id')) {
+                $subjectScheduleClasses = Schedule::where('teacher_id', $teacher->id)
+                    ->where('subject_id', $subjectId)
+                    ->pluck('school_class_id')
+                    ->toArray();
+                $subjectLoadClasses = TeachingLoad::where('teacher_id', $teacher->id)
+                    ->where('subject_id', $subjectId)
+                    ->pluck('school_class_id')
+                    ->toArray();
+                $subjectClassIds = array_values(array_unique(array_merge($subjectScheduleClasses, $subjectLoadClasses)));
+                $allowedClassIds = array_values(array_intersect($allowedClassIds, $subjectClassIds));
+            }
+
+            // Optional Filter by Schedule ID (only if the schedule belongs to this teacher)
+            if ($scheduleId = $request->input('schedule_id')) {
+                $schedClassIds = Schedule::where('teacher_id', $teacher->id)
+                    ->where('id', $scheduleId)
+                    ->pluck('school_class_id')
+                    ->toArray();
+                $allowedClassIds = array_values(array_intersect($allowedClassIds, $schedClassIds));
+            }
+
+            // Optional Filter by Classroom/Section ID (intersected with teacher's allowed classes)
+            if ($requestedClassId = $request->input('school_class_id')) {
+                $allowedClassIds = array_values(array_intersect($allowedClassIds, [(int) $requestedClassId]));
+            }
+
+            if (empty($allowedClassIds)) {
                 $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('school_class_id', $allowedClassIds);
+            }
+        } else {
+            // Admin Filter by Classroom Section or Unassigned status
+            $classFilter = $request->input('school_class_id');
+            if ($classFilter === 'unassigned' || $request->boolean('unassigned')) {
+                $query->whereNull('school_class_id');
+            } elseif (!empty($classFilter)) {
+                $query->where('school_class_id', $classFilter);
             }
         }
 
-        // 1. Text Search (Name, LRN, Email, Document Ref)
+        // 1. Text Search (Name, UUID, LRN, Email)
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('uuid', 'like', "%{$search}%")
                   ->orWhere('lrn', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%")
-                  ->orWhere('document_reference', 'like', "%{$search}%");
+                  ->orWhere('email', 'like', "%{$search}%");
             });
         }
 
-        // 2. Filter by Class Section
-        if ($classId = $request->input('school_class_id')) {
-            $query->where('school_class_id', $classId);
-        }
-
-        // 3. Filter by Strand (e.g. STEM, HUMSS, ABM, GAS, TVL-ICT)
+        // 2. Filter by Strand
         if ($strand = $request->input('strand')) {
             $query->where(function ($q) use ($strand) {
                 $q->where('strand', $strand)
@@ -76,27 +127,74 @@ class StudentProvisioningController extends Controller
             });
         }
 
-        // 4. Filter by Grade Level (e.g. 11, 12)
+        // 3. Filter by Grade Level
         if ($grade = $request->input('grade_level')) {
             $query->whereHas('schoolClass', fn($cq) => $cq->where('grade_level', $grade));
         }
 
-        // 5. Filter by Account Status (Active vs Suspended)
-        if ($accStatus = $request->input('account_status')) {
+        // 4. Filter by Account / Enrollment Status (Admin only)
+        if (!$isTeacher && ($accStatus = $request->input('account_status', $request->input('enrollment_status')))) {
             $query->whereHas('user', function ($q) use ($accStatus) {
                 $q->where('account_status', $accStatus);
             });
         }
 
         $perPage = (int) $request->input('per_page', 20);
-        $students = $query->orderBy('created_at', 'desc')->paginate($perPage);
+        $students = $query->orderBy('name')->paginate($perPage);
 
-        // Meaningful statistics for the admin dashboard
+        // Teacher response: strictly scoped student list without global school stats
+        if ($isTeacher) {
+            $sanitizedItems = collect($students->items())->map(function (Student $s) {
+                return [
+                    'id' => $s->id,
+                    'uuid' => $s->uuid ?: $s->lrn,
+                    'lrn' => $s->uuid ?: $s->lrn,
+                    'name' => $s->name,
+                    'email' => $s->email,
+                    'school_class_id' => $s->school_class_id,
+                    'school_class' => $s->schoolClass ? [
+                        'id' => $s->schoolClass->id,
+                        'name' => $s->schoolClass->name,
+                        'grade_level' => $s->schoolClass->grade_level,
+                        'section' => $s->schoolClass->section,
+                        'room' => $s->schoolClass->room,
+                        'strand' => $s->schoolClass->strand,
+                        'track' => $s->schoolClass->track,
+                    ] : null,
+                    'track' => $s->track ?? $s->schoolClass?->track,
+                    'strand' => $s->strand ?? $s->schoolClass?->strand,
+                    'account_status' => $s->user?->account_status ?: 'active',
+                    'enrollment_status' => $s->user?->account_status ?: 'active',
+                ];
+            })->values();
+
+            return response()->json([
+                'success' => true,
+                'data' => $sanitizedItems,
+                'meta' => [
+                    'current_page' => $students->currentPage(),
+                    'last_page' => $students->lastPage(),
+                    'per_page' => $students->perPage(),
+                    'total' => $students->total(),
+                ],
+            ]);
+        }
+
+        // Admin response: includes full student management stats
         $stats = [
             'total_students' => Student::count(),
+            'enrolled_students' => Student::whereNotNull('school_class_id')
+                ->where(function ($q) {
+                    $q->whereDoesntHave('user')
+                      ->orWhereHas('user', fn ($uq) => $uq->where('account_status', 'active'));
+                })
+                ->count(),
             'active_accounts' => Student::whereHas('user', fn($q) => $q->where('account_status', 'active'))->count(),
+            'transferred_accounts' => Student::whereHas('user', fn($q) => $q->where('account_status', 'transferred'))->count(),
+            'dropped_accounts' => Student::whereHas('user', fn($q) => $q->where('account_status', 'dropped'))->count(),
             'suspended_accounts' => Student::whereHas('user', fn($q) => $q->where('account_status', 'suspended'))->count(),
-            'sections_covered' => Student::distinct('school_class_id')->count('school_class_id'),
+            'unassigned_students' => Student::whereNull('school_class_id')->count(),
+            'sections_covered' => Student::whereNotNull('school_class_id')->distinct('school_class_id')->count('school_class_id'),
             'senior_high_students' => Student::whereHas('schoolClass', fn($q) => $q->whereIn('grade_level', [11, 12]))->count(),
         ];
 
@@ -120,41 +218,42 @@ class StudentProvisioningController extends Controller
 
     /**
      * Real-time pre-submit duplicate account check.
-     * Prevents duplicate registration attempts by LRN or Email.
      */
     public function checkDuplicate(Request $request): JsonResponse
     {
-        $lrn = trim($request->input('lrn', ''));
+        $uuidOrLrn = trim($request->input('uuid', $request->input('lrn', '')));
         $email = trim($request->input('email', ''));
 
-        if (!$lrn && !$email) {
+        if (!$uuidOrLrn && !$email) {
             return response()->json([
                 'exists' => false,
                 'message' => 'No lookup parameters provided.',
             ]);
         }
 
-        // Check LRN duplicate in students table
-        if ($lrn) {
-            $existingByLrn = Student::with(['schoolClass', 'user'])->where('lrn', $lrn)->first();
-            if ($existingByLrn) {
+        if ($uuidOrLrn) {
+            $existingById = Student::with(['schoolClass', 'user'])
+                ->where('uuid', $uuidOrLrn)
+                ->orWhere('lrn', $uuidOrLrn)
+                ->first();
+            if ($existingById) {
                 return response()->json([
                     'exists' => true,
-                    'conflict_field' => 'lrn',
-                    'message' => "An account with LRN '{$lrn}' is already registered for {$existingByLrn->name}.",
+                    'conflict_field' => 'uuid',
+                    'message' => "A student account with ID '{$uuidOrLrn}' is already registered for {$existingById->name}.",
                     'existing_student' => [
-                        'id' => $existingByLrn->id,
-                        'name' => $existingByLrn->name,
-                        'lrn' => $existingByLrn->lrn,
-                        'email' => $existingByLrn->email,
-                        'class_name' => $existingByLrn->schoolClass?->name ?? 'Unassigned',
-                        'account_status' => $existingByLrn->user?->account_status ?? 'active',
+                        'id' => $existingById->id,
+                        'uuid' => $existingById->uuid,
+                        'name' => $existingById->name,
+                        'lrn' => $existingById->lrn,
+                        'email' => $existingById->email,
+                        'class_name' => $existingById->schoolClass?->name ?? 'Unassigned',
+                        'account_status' => $existingById->user?->account_status ?? 'active',
                     ],
                 ]);
             }
         }
 
-        // Check Email duplicate in users and students table
         if ($email) {
             $existingUser = User::where('email', $email)->first();
             $existingStudent = Student::with(['schoolClass'])->where('email', $email)->first();
@@ -169,9 +268,10 @@ class StudentProvisioningController extends Controller
                     'message' => "The email '{$email}' is already in use by {$name} (Role: {$role}).",
                     'existing_student' => [
                         'id' => $existingStudent?->id,
+                        'uuid' => $existingStudent?->uuid,
                         'name' => $name,
                         'email' => $email,
-                        'class_name' => $existingStudent?->schoolClass?->name ?? 'N/A',
+                        'class_name' => $existingStudent?->schoolClass?->name ?? 'Unassigned',
                         'role' => $role,
                     ],
                 ]);
@@ -185,49 +285,54 @@ class StudentProvisioningController extends Controller
     }
 
     /**
-     * Create fresh student account immediately upon admin save.
-     * The student physically presents requirements during registration,
-     * so saving immediately activates the new student account and generates credentials.
+     * Create a student account (Admin only) with an automatically generated UUID as the source of truth.
+     * Supports immediate classroom enrollment or creating an unassigned student account to enroll later.
      */
     public function provision(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'lrn' => ['required', 'string', 'max:50', 'unique:students,lrn'],
+            'uuid' => ['nullable', 'string', 'max:50', 'unique:students,uuid'],
+            'lrn' => ['nullable', 'string', 'max:50', 'unique:students,lrn'],
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email', 'unique:students,email'],
-            'school_class_id' => ['required', 'exists:school_classes,id'],
+            'school_class_id' => ['nullable', 'exists:school_classes,id'],
             'track' => ['nullable', 'string', 'max:100'],
             'strand' => ['nullable', 'string', 'max:50'],
-            'document_type' => ['required', 'string', Rule::in(self::SUPPORTED_DOCUMENT_TYPES)],
+            'document_type' => ['nullable', 'string'],
             'document_reference' => ['nullable', 'string', 'max:100'],
             'custom_temp_password' => ['nullable', 'string', 'min:6', 'max:50'],
         ]);
 
         $adminUser = Auth::user();
-        $schoolClass = SchoolClass::find($validated['school_class_id']);
-        
-        // Enforce Section Max Capacity
+        $schoolClass = !empty($validated['school_class_id'])
+            ? SchoolClass::find($validated['school_class_id'])
+            : null;
+
+        // Enforce Section Max Capacity if enrolling in a classroom
         if ($schoolClass) {
             $currentEnrolled = $schoolClass->students()->count();
             $maxCap = $schoolClass->max_capacity ?? 45;
             if ($currentEnrolled >= $maxCap) {
                 return response()->json([
                     'success' => false,
-                    'message' => "Section '{$schoolClass->name}' has reached its maximum capacity of {$maxCap} students ({$currentEnrolled}/{$maxCap} enrolled). Cannot enroll additional students. Please select an open section or create a new section.",
+                    'message' => "Section '{$schoolClass->name}' has reached its maximum capacity of {$maxCap} students ({$currentEnrolled}/{$maxCap} enrolled). Cannot enroll additional students.",
                 ], 422);
             }
         }
 
+        $generatedUuid = !empty($validated['uuid'])
+            ? $validated['uuid']
+            : SchoolIdGenerator::generate('student', $validated['name']);
+        $effectiveLrn = !empty($validated['lrn']) ? $validated['lrn'] : $generatedUuid;
         $track = $validated['track'] ?? $schoolClass?->track;
         $strand = $validated['strand'] ?? $schoolClass?->strand;
+        $docType = !empty($validated['document_type']) ? $validated['document_type'] : 'Certificate of Registration (COR)';
 
-        return DB::transaction(function () use ($validated, $adminUser, $track, $strand, $schoolClass) {
-            // Generate secure temporary password
+        return DB::transaction(function () use ($validated, $adminUser, $track, $strand, $schoolClass, $generatedUuid, $effectiveLrn, $docType) {
             $tempPassword = !empty($validated['custom_temp_password'])
                 ? $validated['custom_temp_password']
                 : 'SRNHS-' . date('Y') . '!' . rand(100, 999);
 
-            // Create fresh active User account immediately
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -237,17 +342,17 @@ class StudentProvisioningController extends Controller
                 'account_status' => 'active',
             ]);
 
-            // Create Student record with verified documentation audit
             $student = Student::create([
+                'uuid' => $generatedUuid,
                 'user_id' => $user->id,
-                'school_class_id' => $validated['school_class_id'],
+                'school_class_id' => $schoolClass?->id,
                 'track' => $track,
                 'strand' => $strand,
-                'lrn' => $validated['lrn'],
+                'lrn' => $effectiveLrn,
                 'name' => $validated['name'],
                 'email' => $validated['email'],
                 'verification_status' => 'verified',
-                'document_type' => $validated['document_type'],
+                'document_type' => $docType,
                 'document_reference' => $validated['document_reference'] ?? null,
                 'verified_by' => $adminUser?->id,
                 'verified_at' => now(),
@@ -258,15 +363,17 @@ class StudentProvisioningController extends Controller
             return response()->json([
                 'success' => true,
                 'status' => 'success',
-                'message' => "Fresh student account for {$student->name} successfully created.",
+                'message' => "Student account for {$student->name} successfully created.",
+                'data' => $student,
                 'student' => $student,
                 'credentials' => [
+                    'uuid' => $student->uuid,
                     'name' => $student->name,
-                    'lrn' => $student->lrn,
+                    'lrn' => $student->uuid,
                     'email' => $student->email,
                     'temporary_password' => $tempPassword,
                     'must_change_password' => true,
-                    'class_name' => $student->schoolClass?->name,
+                    'class_name' => $student->schoolClass?->name ?? 'Unassigned',
                     'track' => $student->track,
                     'strand' => $student->strand,
                 ],
@@ -275,16 +382,32 @@ class StudentProvisioningController extends Controller
     }
 
     /**
-     * Update account status (e.g. Active vs Suspended).
+     * Display a specific student record and enrollment details.
+     */
+    public function show(Student $student): JsonResponse
+    {
+        $student->load(['schoolClass.adviser', 'user', 'verifiedBy']);
+
+        return response()->json([
+            'success' => true,
+            'data' => $student,
+        ]);
+    }
+
+    /**
+     * Update account / enrollment status (Active, Transferred, Dropped, or Suspended).
      */
     public function updateStatus(Request $request, Student $student): JsonResponse
     {
         $validated = $request->validate([
-            'account_status' => ['required', 'string', 'in:active,suspended'],
+            'account_status' => ['required_without:enrollment_status', 'nullable', 'string', 'in:active,transferred,dropped,suspended'],
+            'enrollment_status' => ['required_without:account_status', 'nullable', 'string', 'in:active,transferred,dropped,suspended'],
         ]);
 
+        $newStatus = $validated['account_status'] ?? $validated['enrollment_status'];
+
         if ($student->user) {
-            $student->user->account_status = $validated['account_status'];
+            $student->user->account_status = $newStatus;
             $student->user->save();
         }
 
@@ -293,36 +416,51 @@ class StudentProvisioningController extends Controller
         return response()->json([
             'success' => true,
             'status' => 'success',
-            'message' => "Student account for {$student->name} is now {$validated['account_status']}.",
+            'message' => "Student account for {$student->name} is now {$newStatus}.",
             'student' => $student,
+            'data' => $student,
         ]);
     }
 
     /**
-     * Update student details (including section transfer).
+     * Update student details, profile, or classroom enrollment.
      */
     public function update(Request $request, Student $student): JsonResponse
     {
+        // Note: uuid identity is immutable once generated
         $validated = $request->validate([
             'name' => ['sometimes', 'string', 'max:255'],
-            'lrn' => ['sometimes', 'string', 'max:50'],
-            'email' => ['sometimes', 'email', 'max:255'],
-            'school_class_id' => ['sometimes', 'exists:school_classes,id'],
+            'email' => [
+                'sometimes',
+                'email',
+                'max:255',
+                Rule::unique('students', 'email')->ignore($student->id),
+                Rule::unique('users', 'email')->ignore($student->user_id),
+            ],
+            'school_class_id' => ['nullable', 'exists:school_classes,id'],
             'track' => ['nullable', 'string', 'max:100'],
             'strand' => ['nullable', 'string', 'max:50'],
             'account_status' => ['nullable', 'string', 'in:active,transferred,dropped,suspended'],
+            'enrollment_status' => ['nullable', 'string', 'in:active,transferred,dropped,suspended'],
         ]);
 
-        if (!empty($validated['school_class_id']) && $validated['school_class_id'] != $student->school_class_id) {
+        if (array_key_exists('school_class_id', $validated) && !empty($validated['school_class_id']) && (int) $validated['school_class_id'] !== (int) $student->school_class_id) {
             $targetClass = SchoolClass::find($validated['school_class_id']);
             if ($targetClass) {
-                $currentEnrolled = $targetClass->students()->count();
+                $currentEnrolled = $targetClass->students()->where('id', '!=', $student->id)->count();
                 $maxCap = $targetClass->max_capacity ?? 45;
                 if ($currentEnrolled >= $maxCap) {
                     return response()->json([
                         'success' => false,
-                        'message' => "Section '{$targetClass->name}' has reached its maximum capacity of {$maxCap} students ({$currentEnrolled}/{$maxCap} enrolled). Cannot transfer student to a full section.",
+                        'message' => "Section '{$targetClass->name}' has reached its maximum capacity of {$maxCap} students ({$currentEnrolled}/{$maxCap} enrolled). Cannot enroll or transfer student to a full section.",
                     ], 422);
+                }
+
+                if (empty($validated['track']) && $targetClass->track) {
+                    $validated['track'] = $targetClass->track;
+                }
+                if (empty($validated['strand']) && $targetClass->strand) {
+                    $validated['strand'] = $targetClass->strand;
                 }
             }
         }
@@ -335,19 +473,75 @@ class StudentProvisioningController extends Controller
         if (isset($validated['email']) && $student->user) {
             $student->user->email = $validated['email'];
         }
-        if (isset($validated['account_status']) && $student->user) {
-            $student->user->account_status = $validated['account_status'];
+        $newStatus = $validated['account_status'] ?? $validated['enrollment_status'] ?? null;
+        if ($newStatus !== null && $student->user) {
+            $student->user->account_status = $newStatus;
         }
         if ($student->user && $student->user->isDirty()) {
             $student->user->save();
+        }
+
+        $student->load(['schoolClass', 'user', 'verifiedBy']);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Student {$student->name} updated successfully.",
+            'student' => $student,
+            'data' => $student,
+        ]);
+    }
+
+    /**
+     * Delete a student account and its associated user record.
+     */
+    public function destroy(Student $student): JsonResponse
+    {
+        $studentName = $student->name;
+
+        DB::transaction(function () use ($student) {
+            $user = $student->user;
+            $student->delete();
+            if ($user) {
+                $user->delete();
+            }
+        });
+
+        return response()->json([
+            'success' => true,
+            'status' => 'delete_success',
+            'message' => "Student account for {$studentName} has been permanently deleted.",
+        ]);
+    }
+
+    /**
+     * Reset a student's login password and issue a fresh temporary password.
+     */
+    public function resetCredentials(Student $student): JsonResponse
+    {
+        $tempPassword = 'SRNHS-' . date('Y') . '!' . rand(100, 999);
+
+        if ($student->user) {
+            $student->user->update([
+                'password' => Hash::make($tempPassword),
+                'must_change_password' => true,
+                'account_status' => 'active',
+            ]);
         }
 
         $student->load(['schoolClass', 'user']);
 
         return response()->json([
             'success' => true,
-            'message' => "Student {$student->name} updated successfully.",
-            'student' => $student,
+            'message' => "Temporary credentials reset for {$student->name}.",
+            'credentials' => [
+                'uuid' => $student->uuid,
+                'name' => $student->name,
+                'lrn' => $student->uuid ?: $student->lrn,
+                'email' => $student->email,
+                'temporary_password' => $tempPassword,
+                'must_change_password' => true,
+                'class_name' => $student->schoolClass?->name ?? 'Unassigned',
+            ],
         ]);
     }
 
@@ -356,6 +550,7 @@ class StudentProvisioningController extends Controller
      */
     public function getStudentSchedule(Student $student): JsonResponse
     {
+        $student->load(['schoolClass', 'user']);
         $classId = $student->school_class_id;
         $schoolClass = $student->schoolClass;
 
@@ -368,7 +563,7 @@ class StudentProvisioningController extends Controller
             ]);
         }
 
-        $schedules = \App\Models\Schedule::with(['subject', 'teacher', 'schoolClass'])
+        $schedules = Schedule::with(['subject', 'teacher', 'schoolClass'])
             ->where('school_class_id', $classId)
             ->get();
 

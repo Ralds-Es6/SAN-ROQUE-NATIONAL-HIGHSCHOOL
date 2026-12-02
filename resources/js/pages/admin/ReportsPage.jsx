@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     FileText,
     Printer,
@@ -7,6 +7,7 @@ import {
     BookOpen,
     RefreshCw,
     CheckCircle2,
+    Search,
 } from 'lucide-react';
 import { srnhsApi } from '../../api/endpoints';
 import Pagination from '../../components/ui/Pagination';
@@ -20,8 +21,8 @@ const REPORT_TYPES = [
     },
     {
         id: 'workloads',
-        label: 'Teacher Workload Summary (SF-7)',
-        desc: 'Weekly teaching hours and DepEd 30-hour standard compliance per teacher.',
+        label: 'Teacher Hours Report',
+        desc: 'Weekly teaching hours and classes per teacher.',
         icon: Users,
     },
     {
@@ -45,6 +46,7 @@ export default function ReportsPage({ teachers = [], classes = [] }) {
     const [gradeLevel, setGradeLevel] = useState('');
     const [schoolClassId, setSchoolClassId] = useState('');
     const [teacherId, setTeacherId] = useState('');
+    const [searchQuery, setSearchQuery] = useState('');
     const [reportData, setReportData] = useState([]);
     const [loading, setLoading] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
@@ -76,10 +78,44 @@ export default function ReportsPage({ teachers = [], classes = [] }) {
         setGradeLevel('');
         setSchoolClassId('');
         setTeacherId('');
+        setSearchQuery('');
+        setCurrentPage(1);
     };
 
     const currentReportMeta = REPORT_TYPES.find((r) => r.id === activeReport) || REPORT_TYPES[0];
-    const pagedData = reportData.slice(
+
+    const filteredReportData = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return reportData;
+        return reportData.filter((row) => {
+            const fields = [
+                row.name,
+                row.code,
+                row.section,
+                row.room,
+                row.day_of_week,
+                row.position,
+                row.specialization,
+                row.department,
+                row.strand,
+                row.track,
+                row.subject_type,
+                row.grade_level ? `grade ${row.grade_level}` : '',
+                row.assigned_grade_level ? `grade ${row.assigned_grade_level}` : '',
+                row.subject?.name,
+                row.subject?.code,
+                row.teacher?.name,
+                row.school_class?.name,
+                row.adviser?.name,
+            ]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase();
+            return fields.includes(q);
+        });
+    }, [reportData, searchQuery]);
+
+    const pagedData = filteredReportData.slice(
         (currentPage - 1) * REPORT_PAGE_SIZE,
         currentPage * REPORT_PAGE_SIZE
     );
@@ -162,7 +198,26 @@ export default function ReportsPage({ teachers = [], classes = [] }) {
 
             {/* ── Filter Bar Card ── */}
             <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs flex flex-wrap items-end gap-3">
-                <div className="min-w-[180px] flex-1">
+                <div className="w-full sm:w-auto sm:min-w-[220px] flex-1">
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Search
+                    </label>
+                    <div className="relative">
+                        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                        <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => {
+                                setSearchQuery(e.target.value);
+                                setCurrentPage(1);
+                            }}
+                            placeholder="Search name, code, section, room, or teacher..."
+                            className="w-full pl-8 pr-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
+                        />
+                    </div>
+                </div>
+
+                <div className="w-full sm:w-auto sm:min-w-[180px] flex-1">
                     <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                         Grade Level
                     </label>
@@ -181,7 +236,7 @@ export default function ReportsPage({ teachers = [], classes = [] }) {
                 </div>
 
                 {(activeReport === 'schedules' || activeReport === 'rosters') && (
-                    <div className="min-w-[200px] flex-1">
+                    <div className="w-full sm:w-auto sm:min-w-[200px] flex-1">
                         <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                             Class Section
                         </label>
@@ -201,7 +256,7 @@ export default function ReportsPage({ teachers = [], classes = [] }) {
                 )}
 
                 {activeReport === 'schedules' && (
-                    <div className="min-w-[200px] flex-1">
+                    <div className="w-full sm:w-auto sm:min-w-[200px] flex-1">
                         <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                             Teacher
                         </label>
@@ -336,19 +391,11 @@ export default function ReportsPage({ teachers = [], classes = [] }) {
                                                     {row.department} (G{row.assigned_grade_level})
                                                 </td>
                                                 <td className="py-3 px-4 font-mono font-bold text-slate-900">
-                                                    {row.assigned_hours} / {row.max_weekly_hours} hrs
+                                                    {row.assigned_hours} hrs/wk
                                                 </td>
                                                 <td className="py-3 px-4">
-                                                    <span
-                                                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                                            row.status === 'Overload'
-                                                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                                                : row.status === 'At Capacity'
-                                                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                                                : 'bg-amber-50 text-amber-700 border border-amber-200'
-                                                        }`}
-                                                    >
-                                                        {row.status}
+                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                        {row.assigned_hours > 0 ? 'Active Load' : 'No Sessions'}
                                                     </span>
                                                 </td>
                                             </tr>
@@ -438,7 +485,7 @@ export default function ReportsPage({ teachers = [], classes = [] }) {
                         <div className="p-4 border-t border-slate-100">
                             <Pagination
                                 currentPage={currentPage}
-                                totalItems={reportData.length}
+                                totalItems={filteredReportData.length}
                                 pageSize={REPORT_PAGE_SIZE}
                                 onPageChange={setCurrentPage}
                             />

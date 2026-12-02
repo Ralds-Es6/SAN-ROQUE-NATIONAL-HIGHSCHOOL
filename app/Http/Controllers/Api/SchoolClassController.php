@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Schedule;
 use App\Models\SchoolClass;
 use App\Models\SchoolYear;
+use App\Models\Student;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\TeachingLoad;
@@ -21,7 +22,7 @@ class SchoolClassController extends Controller
     ) {}
     public function index(Request $request): JsonResponse
     {
-        $query = SchoolClass::with(['adviser', 'students'])->withCount(['students', 'schedules']);
+        $query = SchoolClass::with(['adviser', 'students.user'])->withCount(['students', 'schedules']);
 
         if ($grade = $request->query('grade_level')) {
             $query->where('grade_level', $grade);
@@ -163,7 +164,7 @@ class SchoolClassController extends Controller
                     return response()->json([
                         'success' => false,
                         'status' => 'conflict',
-                        'message' => "RBAC Subject Authorization Error: {$teacherModel->name} is not qualified to handle {$subjectModel->name}.",
+                        'message' => "Role Subject Authorization Error: {$teacherModel->name} is not qualified to handle {$subjectModel->name}.",
                     ], 422);
                 }
 
@@ -287,14 +288,108 @@ class SchoolClassController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Classroom settings updated successfully.',
-            'data' => $schoolClass->fresh(['adviser', 'students'])->loadCount(['students', 'schedules']),
+            'data' => $schoolClass->fresh(['adviser', 'students.user'])->loadCount(['students', 'schedules']),
+        ]);
+    }
+
+    public function enrollStudents(Request $request, int $id): JsonResponse
+    {
+        $schoolClass = SchoolClass::find($id);
+        if (!$schoolClass) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cannot enroll student: classroom section does not exist or is inactive.',
+            ], 404);
+        }
+
+        $validated = $request->validate([
+            'student_id' => ['nullable', 'integer', 'exists:students,id'],
+            'student_ids' => ['nullable', 'array'],
+            'student_ids.*' => ['integer', 'exists:students,id'],
+        ]);
+
+        $ids = [];
+        if (!empty($validated['student_id'])) {
+            $ids[] = (int) $validated['student_id'];
+        }
+        if (!empty($validated['student_ids']) && is_array($validated['student_ids'])) {
+            $ids = array_values(array_unique(array_merge($ids, array_map('intval', $validated['student_ids']))));
+        }
+
+        if (empty($ids)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Please select at least one valid student account to enroll.',
+            ], 422);
+        }
+
+        $studentsToEnroll = Student::whereIn('id', $ids)->get();
+
+        // Prevent duplicate active enrollment in the same classroom
+        $alreadyEnrolled = $studentsToEnroll->filter(fn (Student $s) => (int) $s->school_class_id === (int) $schoolClass->id);
+        if ($alreadyEnrolled->isNotEmpty()) {
+            $dup = $alreadyEnrolled->first();
+            return response()->json([
+                'success' => false,
+                'message' => "{$dup->name} is already actively enrolled in {$schoolClass->name}.",
+            ], 422);
+        }
+
+        // Prevent unintended assignment to multiple active classrooms unless explicit transfer is requested
+        $allowTransfer = (bool) $request->boolean('allow_transfer', false);
+        if (!$allowTransfer) {
+            $enrolledElsewhere = $studentsToEnroll->filter(
+                fn (Student $s) => !empty($s->school_class_id) && (int) $s->school_class_id !== (int) $schoolClass->id
+            );
+            if ($enrolledElsewhere->isNotEmpty()) {
+                $conflictStudent = $enrolledElsewhere->first();
+                $currentClass = SchoolClass::find($conflictStudent->school_class_id);
+                $currentClassName = $currentClass?->name ?? 'another section';
+                return response()->json([
+                    'success' => false,
+                    'message' => "{$conflictStudent->name} is already actively enrolled in {$currentClassName}. A student can only have one active classroom enrollment at a time.",
+                ], 422);
+            }
+        }
+
+        $newStudents = $studentsToEnroll->filter(fn (Student $s) => (int) $s->school_class_id !== (int) $schoolClass->id);
+        $currentEnrolled = $schoolClass->students()->count();
+        $maxCap = $schoolClass->max_capacity ?? 45;
+
+        if ($currentEnrolled + $newStudents->count() > $maxCap) {
+            return response()->json([
+                'success' => false,
+                'message' => "Section '{$schoolClass->name}' has a maximum capacity of {$maxCap} students ({$currentEnrolled}/{$maxCap} currently enrolled). Cannot enroll {$newStudents->count()} additional student(s).",
+            ], 422);
+        }
+
+        DB::transaction(function () use ($newStudents, $schoolClass) {
+            foreach ($newStudents as $student) {
+                $student->update([
+                    'school_class_id' => $schoolClass->id,
+                    'track' => $schoolClass->track ?? $student->track,
+                    'strand' => $schoolClass->strand ?? $student->strand,
+                ]);
+            }
+        });
+
+        return response()->json([
+            'success' => true,
+            'enrolled_count' => $newStudents->count(),
+            'message' => "Successfully enrolled {$newStudents->count()} student(s) in {$schoolClass->name}.",
+            'data' => $schoolClass->fresh(['adviser', 'students.user'])->loadCount(['students', 'schedules']),
         ]);
     }
 
     public function destroy(int $id): JsonResponse
     {
         $schoolClass = SchoolClass::findOrFail($id);
-        $schoolClass->delete();
+
+        DB::transaction(function () use ($schoolClass) {
+            // Unassign enrolled students so their accounts remain intact
+            Student::where('school_class_id', $schoolClass->id)->update(['school_class_id' => null]);
+            $schoolClass->delete();
+        });
 
         return response()->json([
             'success' => true,

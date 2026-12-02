@@ -1,27 +1,14 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
-    School,
-    CalendarCheck,
-    CheckCircle2,
-    ChevronLeft,
-    ChevronRight,
+    ArrowLeft,
+    Check,
     Plus,
-    Trash2,
-    Copy,
-    Clock,
-    MapPin,
-    User,
-    Layers,
-    Users,
-    BookOpen,
-    AlertTriangle,
-    Edit3,
-    Sparkles,
-    X,
+    AlertCircle,
+    Loader2,
 } from 'lucide-react';
 import { srnhsApi } from '../../api/endpoints';
 import { notify } from '../notifications/notify';
-import NotificationBanner from '../notifications/NotificationBanner';
+import WeeklyTimetableGrid from './WeeklyTimetableGrid';
 import {
     DAYS_OF_WEEK,
     formatTime12h,
@@ -33,14 +20,14 @@ import {
 } from './DynamicKanbanTimetable';
 
 const STRANDS_BY_TRACK = {
-    'Academic': [
+    Academic: [
         { code: 'Academic', name: 'Strengthened SHS Academic Pathway' },
         { code: 'STEM', name: 'STEM - Science, Technology, Engineering, & Math' },
         { code: 'HUMSS', name: 'HUMSS - Humanities & Social Sciences' },
         { code: 'ABM', name: 'ABM - Accountancy, Business, & Management' },
         { code: 'GAS', name: 'GAS - General Academic Strand' },
     ],
-    'TechPro': [
+    TechPro: [
         { code: 'TechPro', name: 'Strengthened SHS Technical-Professional (TechPro)' },
     ],
     'Academic Track': [
@@ -59,23 +46,12 @@ const STRANDS_BY_TRACK = {
     ],
 };
 
-const QUICK_TIME_PRESETS = [
-    { label: '7:30 – 8:30 AM', start: '07:30', end: '08:30' },
-    { label: '8:30 – 9:30 AM', start: '08:30', end: '09:30' },
-    { label: '9:45 – 10:45 AM', start: '09:45', end: '10:45' },
-    { label: '10:45 – 11:45 AM', start: '10:45', end: '11:45' },
-    { label: '1:00 – 2:00 PM', start: '13:00', end: '14:00' },
-    { label: '2:00 – 3:00 PM', start: '14:00', end: '15:00' },
-    { label: '3:00 – 4:00 PM', start: '15:00', end: '16:00' },
+const STEPS = [
+    { id: 1, title: 'Class details', desc: 'Grade, section, and room' },
+    { id: 2, title: 'Weekly timetable', desc: 'Add periods (optional)' },
+    { id: 3, title: 'Review', desc: 'Confirm class details' },
 ];
 
-/**
- * CreateClassroomWizard
- * Strict 3-Step Multi-Step Creation Process:
- *   Step 1: Classroom Information (in-memory only)
- *   Step 2: Timetable Scheduling — multiple subjects/day + Duplicate Day feature (in-memory only)
- *   Step 3: Review & Create Classroom — atomic submission saving classroom + timetable together
- */
 export default function CreateClassroomWizard({
     classes = [],
     teachers = [],
@@ -84,29 +60,13 @@ export default function CreateClassroomWizard({
     onCancel,
     onCreated,
 }) {
-    const [step, setStep] = useState(1); // 1 | 2 | 3
-    const [stepError, setStepError] = useState(null);
+    const [step, setStep] = useState(1);
+    const [error, setError] = useState('');
+    const [slotError, setSlotError] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [activeSchoolYear, setActiveSchoolYear] = useState(null);
 
-    useEffect(() => {
-        srnhsApi.getSchoolYears()
-            .then((res) => setActiveSchoolYear(res?.active || null))
-            .catch(() => {});
-    }, []);
-
-    const resolveDefaultCurriculum = (gl) => {
-        const gradeNum = Number(gl);
-        if (gradeNum <= 10) {
-            const matGrades = activeSchoolYear?.jhs_matatag_grades || [7, 8, 9, 10];
-            return matGrades.map(Number).includes(gradeNum) ? 'MATATAG' : 'Legacy JHS';
-        }
-        if (gradeNum === 11) return 'Strengthened SHS';
-        return activeSchoolYear?.shs_grade12_is_pilot ? 'Strengthened SHS' : 'Legacy SHS';
-    };
-
-    // Step 1: Classroom Information State (preserved across all steps, never saved prematurely)
-    const [classroomForm, setClassroomForm] = useState({
+    const [form, setForm] = useState({
         name: '',
         section: '',
         grade_level: 7,
@@ -119,1183 +79,829 @@ export default function CreateClassroomWizard({
         shift: 'Whole Day Shift',
     });
 
-    // Step 2: Draft Timetable Schedules State (in-memory only until Step 3 final submit)
+    // Step 2: Draft timetable periods (optional)
     const [draftSchedules, setDraftSchedules] = useState([]);
-    const [activeDay, setActiveDay] = useState('Monday');
     const [slotForm, setSlotForm] = useState({
         subject_id: '',
         teacher_id: '',
+        selectedDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
         start_time: '07:30',
         end_time: '08:30',
-        room: '',
-        session_type: 'lecture',
     });
-    const [slotError, setSlotError] = useState(null);
 
-    // Duplicate Day Controls State
-    const [duplicateSourceDay, setDuplicateSourceDay] = useState('Monday');
-    const [duplicateTargetDays, setDuplicateTargetDays] = useState(['Friday']);
-
-    // Filter subjects strictly matching Step 1 grade level, curriculum version, and SHS track/strand
-    const gradeSubjects = useMemo(() => {
-        const gl = Number(classroomForm.grade_level);
-        const cv = classroomForm.curriculum_version;
-        const targetStrand = classroomForm.strand;
-        return subjects.filter((s) => {
-            if (!subjectAppliesToGrade(s, gl)) return false;
-            if (cv && !subjectMatchesCurriculum(s, cv)) return false;
-            if (gl >= 11 && s.strand && targetStrand && s.strand !== targetStrand) return false;
-            return true;
-        });
-    }, [subjects, classroomForm.grade_level, classroomForm.curriculum_version, classroomForm.strand]);
-
-    // Filter teachers authorized for Step 1 grade level AND qualified in teacher_subjects for selected subject
-    const gradeTeachers = useMemo(() => {
-        const gl = Number(classroomForm.grade_level);
-        const subjId = Number(slotForm.subject_id || 0);
-        return teachers.filter((t) => {
-            if (!isTeacherAuthorizedForGrade(t, gl)) return false;
-            if (subjId && !isTeacherQualifiedForSubject(t, subjId)) return false;
-            return true;
-        });
-    }, [teachers, classroomForm.grade_level, slotForm.subject_id]);
-
-    // Helper: check if teacher has overlap or reached daily cap on a given day (across DB + draft)
-    const getTeacherDayCheck = (teacherId, day, startTime, endTime) => {
-        const tId = Number(teacherId);
-        const startMins = timeToMinutes(startTime);
-        const endMins = timeToMinutes(endTime);
-        const teacherObj = teachers.find((t) => Number(t.id) === tId);
-        const cap = Number(teacherObj?.max_classes_per_day || 9);
-
-        const combinedTeacherSlots = [
-            ...existingSchedules.filter((s) => Number(s.teacher_id) === tId && s.day_of_week === day),
-            ...draftSchedules.filter((s) => Number(s.teacher_id) === tId && s.day_of_week === day),
-        ];
-
-        const conflict = combinedTeacherSlots.find((s) => {
-            const sStart = timeToMinutes(s.start_time);
-            const sEnd = timeToMinutes(s.end_time);
-            return sStart < endMins && sEnd > startMins;
-        });
-
-        return {
-            dailyCount: combinedTeacherSlots.length,
-            cap,
-            isDailyCapReached: combinedTeacherSlots.length >= cap,
-            conflict,
+    useEffect(() => {
+        let mounted = true;
+        if (typeof srnhsApi.getActiveSchoolYear === 'function') {
+            srnhsApi
+                .getActiveSchoolYear()
+                .then((sy) => {
+                    if (mounted && sy) setActiveSchoolYear(sy);
+                })
+                .catch(() => {});
+        }
+        return () => {
+            mounted = false;
         };
+    }, []);
+
+    const resolveDefaultCurriculum = (gl) => {
+        const g = Number(gl);
+        if (activeSchoolYear) {
+            if (g <= 10) return activeSchoolYear.jhs_curriculum || 'MATATAG';
+            return activeSchoolYear.shs_curriculum || 'Strengthened SHS';
+        }
+        return g <= 10 ? 'MATATAG' : 'Strengthened SHS';
     };
 
-    // Helper: check conflicts for a proposed slot on a specific day
-    const validateProposedSlot = (day, slot, currentDrafts = draftSchedules) => {
-        const startMins = timeToMinutes(slot.start_time);
-        const endMins = timeToMinutes(slot.end_time);
+    const gradeSubjects = useMemo(() => {
+        const gl = Number(form.grade_level);
+        return (subjects || []).filter((s) => {
+            if (!subjectAppliesToGrade(s, gl)) return false;
+            if (form.curriculum_version && !subjectMatchesCurriculum(s, form.curriculum_version)) return false;
+            if (gl >= 11 && s.strand && form.strand && s.strand !== form.strand) return false;
+            return true;
+        });
+    }, [subjects, form.grade_level, form.curriculum_version, form.strand]);
 
-        if (!slot.subject_id) return 'Please select a subject from the Subjects Masterlist.';
-        if (!slot.start_time || !slot.end_time || endMins <= startMins) {
+    const gradeTeachers = useMemo(() => {
+        const gl = Number(form.grade_level);
+        return (teachers || []).filter((t) => {
+            if (!isTeacherAuthorizedForGrade(t, gl)) return false;
+            if (slotForm.subject_id && !isTeacherQualifiedForSubject(t, slotForm.subject_id)) return false;
+            return true;
+        });
+    }, [teachers, form.grade_level, slotForm.subject_id]);
+
+    const eligibleAdvisers = useMemo(() => {
+        const gl = Number(form.grade_level);
+        return (teachers || []).filter(
+            (t) => isTeacherAuthorizedForGrade(t, gl) && t.permissions?.is_adviser_eligible !== false
+        );
+    }, [teachers, form.grade_level]);
+
+    const toggleSlotDay = (day) => {
+        setSlotForm((prev) => {
+            const exists = prev.selectedDays.includes(day);
+            if (exists && prev.selectedDays.length === 1) return prev;
+            return {
+                ...prev,
+                selectedDays: exists
+                    ? prev.selectedDays.filter((d) => d !== day)
+                    : [...prev.selectedDays, day],
+            };
+        });
+    };
+
+    const validateSlotForDay = (day, startTime, endTime, teacherId) => {
+        const sMins = timeToMinutes(startTime);
+        const eMins = timeToMinutes(endTime);
+        if (!startTime || !endTime || eMins <= sMins) {
             return 'End time must be later than start time.';
         }
 
-        // 1. Classroom self-overlap within draft schedules for that day
-        const classOverlap = currentDrafts.find((d) => {
+        const draftOverlap = draftSchedules.find((d) => {
             if (d.day_of_week !== day) return false;
-            const dStart = timeToMinutes(d.start_time);
-            const dEnd = timeToMinutes(d.end_time);
-            return dStart < endMins && dEnd > startMins;
+            return timeToMinutes(d.start_time) < eMins && timeToMinutes(d.end_time) > sMins;
         });
-        if (classOverlap) {
-            const subj = subjects.find((s) => Number(s.id) === Number(classOverlap.subject_id));
-            return `Classroom time overlap on ${day}: ${subj?.name || 'Another subject'} is already set at ${formatTime12h(classOverlap.start_time)} – ${formatTime12h(classOverlap.end_time)}.`;
+        if (draftOverlap) {
+            return `Overlaps with "${draftOverlap.subject?.name || 'Subject'}" on ${day} (${formatTime12h(draftOverlap.start_time)}–${formatTime12h(draftOverlap.end_time)}).`;
         }
 
-        // 2. Teacher overlap & daily cap (when assigned; TBA entries skip teacher check)
-        if (slot.teacher_id) {
-            const tId = Number(slot.teacher_id);
-            const teacherObj = teachers.find((t) => Number(t.id) === tId);
-            const cap = Number(teacherObj?.max_classes_per_day || 9);
-            const teacherDaySlots = [
-                ...existingSchedules.filter((s) => Number(s.teacher_id) === tId && s.day_of_week === day),
-                ...currentDrafts.filter((d) => Number(d.teacher_id) === tId && d.day_of_week === day),
-            ];
-
-            if (teacherDaySlots.length >= cap) {
-                return `${teacherObj?.name || 'Teacher'} has reached the maximum ${cap} classes on ${day}.`;
-            }
-
-            const teacherOverlap = teacherDaySlots.find((s) => {
-                const sStart = timeToMinutes(s.start_time);
-                const sEnd = timeToMinutes(s.end_time);
-                return sStart < endMins && sEnd > startMins;
+        if (teacherId) {
+            const tOverlap = (existingSchedules || []).find((s) => {
+                if (Number(s.teacher_id) !== Number(teacherId) || s.day_of_week !== day) return false;
+                return timeToMinutes(s.start_time) < eMins && timeToMinutes(s.end_time) > sMins;
             });
-            if (teacherOverlap) {
-                return `${teacherObj?.name || 'Teacher'} already has a class on ${day} from ${formatTime12h(teacherOverlap.start_time)} to ${formatTime12h(teacherOverlap.end_time)}.`;
+            if (tOverlap) {
+                const tName = teachers.find((t) => Number(t.id) === Number(teacherId))?.name || 'Teacher';
+                return `${tName} is already scheduled on ${day} (${formatTime12h(tOverlap.start_time)}–${formatTime12h(tOverlap.end_time)}).`;
             }
         }
 
-        // 3. Physical Room occupancy overlap (existing DB)
-        const effectiveRoom = (slot.room || classroomForm.room || '').trim();
-        if (effectiveRoom && effectiveRoom.toLowerCase() !== 'room tba') {
-            const roomOverlap = existingSchedules.find((s) => {
+        const roomTrim = (form.room || '').trim().toLowerCase();
+        if (roomTrim && roomTrim !== 'room tba') {
+            const rOverlap = (existingSchedules || []).find((s) => {
                 if (s.day_of_week !== day) return false;
-                if ((s.room || '').trim().toLowerCase() !== effectiveRoom.toLowerCase()) return false;
-                const sStart = timeToMinutes(s.start_time);
-                const sEnd = timeToMinutes(s.end_time);
-                return sStart < endMins && sEnd > startMins;
+                if ((s.room || '').trim().toLowerCase() !== roomTrim) return false;
+                return timeToMinutes(s.start_time) < eMins && timeToMinutes(s.end_time) > sMins;
             });
-            if (roomOverlap) {
-                return `Room "${effectiveRoom}" is already occupied on ${day} from ${formatTime12h(roomOverlap.start_time)} to ${formatTime12h(roomOverlap.end_time)}.`;
+            if (rOverlap) {
+                return `Room "${form.room}" is already occupied on ${day} (${formatTime12h(rOverlap.start_time)}–${formatTime12h(rOverlap.end_time)}).`;
             }
         }
 
         return null;
     };
 
-    // ── Step 1 -> Step 2 Navigation (Validation Only, NO DB Save) ──
-    const handleStep1Next = (e) => {
+    const handleAddDraftPeriod = (e) => {
         e.preventDefault();
-        setStepError(null);
+        setSlotError('');
 
-        const name = classroomForm.name.trim();
-        const section = classroomForm.section.trim();
-        const room = classroomForm.room.trim();
-
-        if (!name || !section || !room) {
-            const msg = 'Please complete Classroom Display Name, Section Identifier, and Physical Room / Building before proceeding.';
-            setStepError(msg);
-            notify.warning('Required Classroom Information Missing', msg);
+        if (!slotForm.subject_id) {
+            setSlotError('Please select a subject.');
+            return;
+        }
+        if (slotForm.selectedDays.length === 0) {
+            setSlotError('Please select at least one day.');
             return;
         }
 
-        const duplicateClass = classes.find(
-            (c) => c.name?.trim().toLowerCase() === name.toLowerCase()
-        );
-        if (duplicateClass) {
-            const msg = `A classroom named "${duplicateClass.name}" already exists. Please use a unique Classroom Display Name.`;
-            setStepError(msg);
-            notify.warning('Duplicate Classroom Name', msg);
-            return;
-        }
+        const subjectObj = subjects.find((s) => Number(s.id) === Number(slotForm.subject_id));
+        const teacherObj = slotForm.teacher_id
+            ? teachers.find((t) => Number(t.id) === Number(slotForm.teacher_id))
+            : null;
 
-        // Set default room on Step 2 slot form if empty
-        if (!slotForm.room) {
-            setSlotForm((prev) => ({ ...prev, room }));
-        }
-
-        setStep(2);
-    };
-
-    // ── Step 2: Add Schedule Entry to Selected Day (In-Memory Only) ──
-    const handleAddDraftSlot = async (e) => {
-        e.preventDefault();
-        setSlotError(null);
-
-        const candidate = {
-            localId: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            day_of_week: activeDay,
-            subject_id: Number(slotForm.subject_id),
-            teacher_id: slotForm.teacher_id ? Number(slotForm.teacher_id) : null,
-            start_time: slotForm.start_time,
-            end_time: slotForm.end_time,
-            room: (slotForm.room || classroomForm.room || 'Room TBA').trim(),
-            session_type: slotForm.session_type || 'lecture',
-        };
-
-        const err = validateProposedSlot(activeDay, candidate);
-        if (err) {
-            setSlotError(err);
-            notify.warning('Schedule Validation', err);
-            return;
-        }
-
-        // Also run read-only backend conflict pre-check (does not save anything!)
-        try {
-            const check = await srnhsApi.checkScheduleConflict({
-                teacher_id: candidate.teacher_id,
-                day_of_week: candidate.day_of_week,
-                start_time: candidate.start_time,
-                end_time: candidate.end_time,
-                room: candidate.room,
-            });
-            if (check?.has_conflict && check.conflicts?.length > 0) {
-                const msg = check.conflicts[0].message;
-                setSlotError(msg);
-                notify.conflict('Schedule Conflict Detected', msg);
+        for (const day of slotForm.selectedDays) {
+            const err = validateSlotForDay(day, slotForm.start_time, slotForm.end_time, slotForm.teacher_id);
+            if (err) {
+                setSlotError(err);
                 return;
             }
-        } catch {
-            // Client validation already executed above
         }
 
-        setDraftSchedules((prev) => [...prev, candidate]);
+        const newItems = slotForm.selectedDays.map((day) => ({
+            id: `draft-${Date.now()}-${day}-${Math.random().toString(36).slice(2, 6)}`,
+            day_of_week: day,
+            subject_id: Number(slotForm.subject_id),
+            subject: subjectObj || null,
+            teacher_id: slotForm.teacher_id ? Number(slotForm.teacher_id) : null,
+            teacher: teacherObj || null,
+            start_time: slotForm.start_time,
+            end_time: slotForm.end_time,
+            room: form.room.trim() || 'Room TBA',
+            session_type: 'lecture',
+        }));
+
+        setDraftSchedules((prev) => [...prev, ...newItems]);
         setSlotForm((prev) => ({
             ...prev,
             subject_id: '',
             teacher_id: '',
         }));
-        notify.success('Period Added to Draft', `Added subject schedule to ${activeDay} (not saved yet).`);
     };
 
-    // ── Step 2: Duplicate Day Schedule to Selected Target Day(s) ──
-    const handleDuplicateDay = () => {
-        setSlotError(null);
-        const sourceEntries = draftSchedules.filter((d) => d.day_of_week === duplicateSourceDay);
+    const handleDeleteDraftSlot = (slot) => {
+        setDraftSchedules((prev) => prev.filter((item) => item.id !== slot.id));
+    };
 
-        if (sourceEntries.length === 0) {
-            const msg = `${duplicateSourceDay} has no schedule entries to duplicate.`;
-            setSlotError(msg);
-            notify.warning('No Source Schedules', msg);
-            return;
-        }
-
-        const targets = duplicateTargetDays.filter((d) => d !== duplicateSourceDay);
-        if (targets.length === 0) {
-            const msg = 'Select at least one destination day different from the source day.';
-            setSlotError(msg);
-            notify.warning('Select Destination Day', msg);
-            return;
-        }
-
-        let workingDrafts = [...draftSchedules];
-        let addedCount = 0;
-        const skippedReasons = [];
-
-        for (const targetDay of targets) {
-            for (const src of sourceEntries) {
-                const cloned = {
-                    ...src,
-                    localId: `draft-${Date.now()}-${targetDay}-${Math.random().toString(36).slice(2, 7)}`,
-                    day_of_week: targetDay,
-                };
-                const err = validateProposedSlot(targetDay, cloned, workingDrafts);
-                if (err) {
-                    skippedReasons.push(`${targetDay} (${formatTime12h(src.start_time)}): ${err}`);
-                } else {
-                    workingDrafts.push(cloned);
-                    addedCount++;
-                }
+    const handleNext = () => {
+        setError('');
+        if (step === 1) {
+            const name = form.name.trim();
+            const section = form.section.trim();
+            const room = form.room.trim();
+            if (!name || !section || !room) {
+                setError('Please enter class name, section name, and room location.');
+                return;
+            }
+            const dup = classes.find((c) => c.name?.trim().toLowerCase() === name.toLowerCase());
+            if (dup) {
+                setError(`A class named "${dup.name}" already exists. Please use a unique class name.`);
+                return;
             }
         }
-
-        setDraftSchedules(workingDrafts);
-
-        if (addedCount > 0) {
-            setActiveDay(targets[0]);
-            notify.success(
-                'Schedule Duplicated',
-                `Copied ${addedCount} period(s) from ${duplicateSourceDay} to ${targets.join(', ')}.`
-            );
-        }
-
-        if (skippedReasons.length > 0) {
-            setSlotError(skippedReasons[0]);
-            notify.warning('Some Slots Skipped Due to Conflicts', skippedReasons[0]);
-        }
+        setStep((s) => Math.min(3, s + 1));
     };
 
-    const handleRemoveDraftSlot = (localId) => {
-        setDraftSchedules((prev) => prev.filter((d) => d.localId !== localId));
-    };
-
-    // ── Step 2 -> Step 3 Navigation (Validation Only, NO DB Save) ──
-    const handleStep2Next = () => {
-        setStepError(null);
-        if (draftSchedules.length === 0) {
-            const msg = 'Add at least one subject schedule entry to the timetable before proceeding to review.';
-            setStepError(msg);
-            notify.warning('Timetable Required', msg);
-            return;
-        }
-        setStep(3);
-    };
-
-    // ── Step 3: Final Atomic Submission (Saves Classroom + Timetable Together) ──
-    const handleFinalCreateClassroom = async () => {
-        setStepError(null);
+    const handleCreate = async () => {
+        setError('');
         setSubmitting(true);
         try {
             const payload = {
-                name: classroomForm.name.trim(),
-                section: classroomForm.section.trim(),
-                grade_level: parseInt(classroomForm.grade_level, 10),
-                curriculum_version: classroomForm.curriculum_version,
+                name: form.name.trim(),
+                section: form.section.trim(),
+                grade_level: parseInt(form.grade_level, 10),
+                curriculum_version: form.curriculum_version,
                 school_year_id: activeSchoolYear?.id || null,
-                track: classroomForm.track,
-                strand: classroomForm.strand,
-                room: classroomForm.room.trim(),
-                adviser_id: classroomForm.adviser_id ? parseInt(classroomForm.adviser_id, 10) : null,
-                max_capacity: parseInt(classroomForm.max_capacity, 10) || 45,
-                shift: classroomForm.shift || 'Whole Day Shift',
+                track: form.track,
+                strand: form.strand,
+                room: form.room.trim(),
+                adviser_id: form.adviser_id ? parseInt(form.adviser_id, 10) : null,
+                max_capacity: parseInt(form.max_capacity, 10) || 45,
+                shift: form.shift || 'Whole Day Shift',
                 schedules: draftSchedules.map((d) => ({
                     subject_id: Number(d.subject_id),
                     teacher_id: d.teacher_id ? Number(d.teacher_id) : null,
                     day_of_week: d.day_of_week,
                     start_time: d.start_time,
                     end_time: d.end_time,
-                    room: d.room || classroomForm.room.trim(),
+                    room: d.room || form.room.trim(),
                     session_type: d.session_type || 'lecture',
                 })),
             };
 
             const res = await srnhsApi.createClass(payload);
-            notify.createSuccess(
-                'Classroom & Timetable Created',
-                `${payload.name} and its ${payload.schedules.length} schedule period(s) were saved together.`
+            notify.success(
+                'Class created',
+                payload.schedules.length > 0
+                    ? `${payload.name} and ${payload.schedules.length} schedule period(s) saved.`
+                    : `${payload.name} is ready. You can add students or timetable periods anytime.`
             );
             if (onCreated) {
                 await onCreated(res.data || res);
             }
         } catch (err) {
-            const msg = err.response?.data?.message || err.message || 'Unable to create classroom and timetable.';
-            setStepError(msg);
-            notify.error('Creation Failed (Nothing Saved)', msg);
+            const msg = err.response?.data?.message || err.message || 'Unable to create class.';
+            setError(msg);
         } finally {
             setSubmitting(false);
         }
     };
 
-    const activeDayEntries = useMemo(() => {
-        return draftSchedules
-            .filter((d) => d.day_of_week === activeDay)
-            .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
-    }, [draftSchedules, activeDay]);
-
-    const selectedAdviserObj = teachers.find((t) => Number(t.id) === Number(classroomForm.adviser_id));
+    const selectedAdviser = teachers.find((t) => Number(t.id) === Number(form.adviser_id));
 
     return (
-        <div>
-            {/* ── Compact 3-Step Indicator Bar ── */}
-            <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-2 flex-wrap">
-                    {[
-                        { num: 1, label: '1. Classroom Info' },
-                        { num: 2, label: '2. Timetable' },
-                        { num: 3, label: '3. Review & Create' },
-                    ].map((s) => {
-                        const isActive = step === s.num;
-                        const isDone = step > s.num;
-                        return (
-                            <div
-                                key={s.num}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
-                                    isActive
-                                        ? 'bg-emerald-600 text-white border-emerald-600'
-                                        : isDone
-                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                            : 'bg-white text-slate-500 border-slate-200'
-                                }`}
-                            >
-                                {isDone && <CheckCircle2 size={13} className="text-emerald-600" />}
-                                <span>{s.label}</span>
-                            </div>
-                        );
-                    })}
+        <div className="space-y-5">
+            {/* Breadcrumb + Back Link + Header (Exact Match to Add Teacher) */}
+            <div>
+                <div className="text-xs text-slate-400 font-medium mb-2">
+                    <span>Admin portal</span>
+                    <span className="mx-1.5">/</span>
+                    <button
+                        type="button"
+                        onClick={onCancel}
+                        className="hover:text-slate-700 bg-transparent border-0 p-0 cursor-pointer text-slate-400"
+                    >
+                        Classes &amp; sections
+                    </button>
+                    <span className="mx-1.5">/</span>
+                    <span className="text-slate-600">Add class</span>
                 </div>
-                <span className="text-[11px] font-semibold text-slate-500">
-                    No data saved until Step 3 confirmation
-                </span>
+
+                <button
+                    type="button"
+                    onClick={onCancel}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#059669] hover:text-[#047857] bg-transparent border-0 p-0 cursor-pointer mb-2"
+                >
+                    <ArrowLeft size={13} />
+                    <span>Classes &amp; sections</span>
+                </button>
+
+                <div className="flex items-end justify-between gap-4">
+                    <div>
+                        <h1 className="text-2xl font-bold text-slate-900 tracking-tight m-0">
+                            Add class
+                        </h1>
+                        <p className="text-xs text-slate-500 mt-1 mb-0">
+                            {form.name.trim() ? `${form.name.trim()} · Draft` : 'New class · Draft'}
+                        </p>
+                    </div>
+                    <span className="text-xs font-medium text-slate-500">
+                        Step {step} of 3
+                    </span>
+                </div>
             </div>
 
-            {/* ── Step Error Banner ── */}
-            {stepError && (
-                <div className="px-6 pt-5">
-                    <NotificationBanner
-                        variant="danger"
-                        badge="VALIDATION"
-                        title="Action Required"
-                        message={stepError}
-                        onDismiss={() => setStepError(null)}
-                        compact
-                    />
+            {error && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-center gap-2">
+                    <AlertCircle size={15} className="shrink-0" />
+                    <span>{error}</span>
                 </div>
             )}
 
-            {/* =================================================================
-                STEP 1: CLASSROOM INFORMATION (NO SAVE)
-               ================================================================= */}
-            {step === 1 && (
-                <form onSubmit={handleStep1Next} className="p-6 space-y-5">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Classroom Display Name *
-                            </label>
-                            <input
-                                type="text"
-                                required
-                                placeholder="e.g. Grade 7 - Narra"
-                                value={classroomForm.name}
-                                onChange={(e) => setClassroomForm({ ...classroomForm, name: e.target.value })}
-                                className="w-full px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                            />
-                        </div>
-
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Section Identifier *
-                            </label>
-                            <input
-                                type="text"
-                                required
-                                placeholder="e.g. Narra"
-                                value={classroomForm.section}
-                                onChange={(e) => setClassroomForm({ ...classroomForm, section: e.target.value })}
-                                className="w-full px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Grade Level *
-                            </label>
-                            <select
-                                value={classroomForm.grade_level}
-                                onChange={(e) => {
-                                    const gl = parseInt(e.target.value, 10);
-                                    const isShs = gl >= 11;
-                                    const defaultCv = resolveDefaultCurriculum(gl);
-                                    setClassroomForm({
-                                        ...classroomForm,
-                                        grade_level: gl,
-                                        curriculum_version: defaultCv,
-                                        track: isShs ? (defaultCv === 'Strengthened SHS' ? 'Academic' : 'Academic Track') : 'Junior High School',
-                                        strand: isShs ? (defaultCv === 'Strengthened SHS' ? 'Academic' : 'STEM') : 'JHS General',
-                                        adviser_id: '',
-                                    });
-                                    setDraftSchedules([]);
-                                    setSlotForm((prev) => ({ ...prev, subject_id: '', teacher_id: '' }));
-                                }}
-                                className="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
+            {/* 2-Column Full-Page Wizard Layout (Exact Match to Add Teacher) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Left Vertical Step Rail (3 cols) */}
+                <div className="lg:col-span-3 bg-white border border-slate-200/90 rounded-xl p-4 space-y-1">
+                    {STEPS.map((s) => {
+                        const isActive = step === s.id;
+                        const isDone = step > s.id;
+                        return (
+                            <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => s.id <= step && setStep(s.id)}
+                                className={`w-full text-left px-3 py-3 rounded-lg transition-colors flex items-start gap-3 border-0 ${
+                                    isActive
+                                        ? 'bg-[#EAF6F0] cursor-default'
+                                        : isDone
+                                        ? 'bg-transparent hover:bg-slate-50 cursor-pointer'
+                                        : 'bg-transparent cursor-default opacity-70'
+                                }`}
                             >
-                                {[7, 8, 9, 10, 11, 12].map((g) => (
-                                    <option key={g} value={g}>
-                                        Grade {g} ({g >= 11 ? 'Senior High School' : 'Junior High School'})
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Curriculum Version *
-                            </label>
-                            <select
-                                value={classroomForm.curriculum_version}
-                                onChange={(e) => {
-                                    const cv = e.target.value;
-                                    const isShs = Number(classroomForm.grade_level) >= 11;
-                                    setClassroomForm({
-                                        ...classroomForm,
-                                        curriculum_version: cv,
-                                        track: isShs ? (cv === 'Strengthened SHS' ? 'Academic' : 'Academic Track') : 'Junior High School',
-                                        strand: isShs ? (cv === 'Strengthened SHS' ? 'Academic' : 'STEM') : 'JHS General',
-                                    });
-                                    setDraftSchedules([]);
-                                    setSlotForm((prev) => ({ ...prev, subject_id: '', teacher_id: '' }));
-                                }}
-                                className="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                            >
-                                {Number(classroomForm.grade_level) <= 10 ? (
-                                    <>
-                                        <option value="MATATAG">MATATAG (Revised K to 10)</option>
-                                        <option value="Legacy JHS">Legacy K to 12 JHS</option>
-                                    </>
-                                ) : (
-                                    <>
-                                        <option value="Strengthened SHS">Strengthened SHS Curriculum</option>
-                                        <option value="Legacy SHS">Legacy K to 12 SHS</option>
-                                    </>
-                                )}
-                            </select>
-                        </div>
-
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Track / Classification *
-                            </label>
-                            <select
-                                value={classroomForm.strand}
-                                onChange={(e) => setClassroomForm({ ...classroomForm, strand: e.target.value })}
-                                className="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                            >
-                                {(STRANDS_BY_TRACK[classroomForm.track] || STRANDS_BY_TRACK['Junior High School']).map((s) => (
-                                    <option key={s.code} value={s.code}>
-                                        {s.name}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Physical Room / Building *
-                            </label>
-                            <input
-                                type="text"
-                                required
-                                placeholder="e.g. Building B - Room 204"
-                                value={classroomForm.room}
-                                onChange={(e) => setClassroomForm({ ...classroomForm, room: e.target.value })}
-                                className="w-full px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                            />
-                        </div>
-
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Class Adviser ({Number(classroomForm.grade_level) >= 11 ? 'SHS' : 'JHS'} / TBA)
-                            </label>
-                            <select
-                                value={classroomForm.adviser_id}
-                                onChange={(e) => setClassroomForm({ ...classroomForm, adviser_id: e.target.value })}
-                                className="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                            >
-                                <option value="">TBA — To Be Assigned</option>
-                                {teachers
-                                    .filter(
-                                        (t) =>
-                                            isTeacherAuthorizedForGrade(t, classroomForm.grade_level) &&
-                                            t.permissions?.is_adviser_eligible !== false
-                                    )
-                                    .map((t) => {
-                                        const advisingClass = classes.find(
-                                            (c) => Number(c.adviser_id) === Number(t.id)
-                                        );
-                                        const isBusy = Boolean(advisingClass);
-                                        return (
-                                            <option key={t.id} value={t.id} disabled={isBusy}>
-                                                {t.name} ({t.specialization || 'Faculty'})
-                                                {isBusy ? ` — [OCCUPIED] Adviser of ${advisingClass.name}` : ''}
-                                            </option>
-                                        );
-                                    })}
-                            </select>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Maximum Seat Capacity
-                            </label>
-                            <input
-                                type="number"
-                                min={10}
-                                max={100}
-                                value={classroomForm.max_capacity}
-                                onChange={(e) => setClassroomForm({ ...classroomForm, max_capacity: e.target.value })}
-                                className="w-full px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                            />
-                        </div>
-
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Class Shift
-                            </label>
-                            <select
-                                value={classroomForm.shift}
-                                onChange={(e) => setClassroomForm({ ...classroomForm, shift: e.target.value })}
-                                className="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600"
-                            >
-                                <option value="Whole Day Shift">Whole Day Shift</option>
-                                <option value="Morning Shift">Morning Shift</option>
-                                <option value="Afternoon Shift">Afternoon Shift</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
-                        <button
-                            type="button"
-                            onClick={onCancel}
-                            className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 border-0 cursor-pointer"
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            type="submit"
-                            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white border-0 cursor-pointer"
-                        >
-                            <span>Next: Timetable Scheduling</span>
-                            <ChevronRight size={15} />
-                        </button>
-                    </div>
-                </form>
-            )}
-
-            {/* =================================================================
-                STEP 2: TIMETABLE SCHEDULING (MULTIPLE/DAY + DUPLICATE, NO SAVE)
-               ================================================================= */}
-            {step === 2 && (
-                <div className="p-6 sm:p-8 space-y-6">
-                    {/* Context Strip */}
-                    <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4 flex items-center justify-between flex-wrap gap-3">
-                        <div className="flex items-center gap-3 flex-wrap">
-                            <span className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white text-xs font-extrabold">
-                                {classroomForm.name}
-                            </span>
-                            <span className="text-xs font-bold text-emerald-950">
-                                Grade {classroomForm.grade_level} &bull; {classroomForm.strand}
-                            </span>
-                            <span className="text-xs font-semibold text-emerald-800">
-                                Room: {classroomForm.room}
-                            </span>
-                        </div>
-                        <span className="text-xs font-extrabold text-emerald-800">
-                            {draftSchedules.length} period{draftSchedules.length === 1 ? '' : 's'} configured in draft
-                        </span>
-                    </div>
-
-                    {/* Day Selector Tabs */}
-                    <div className="flex items-center gap-2 flex-wrap">
-                        {DAYS_OF_WEEK.map((day) => {
-                            const count = draftSchedules.filter((d) => d.day_of_week === day).length;
-                            const isSelected = activeDay === day;
-                            return (
-                                <button
-                                    key={day}
-                                    type="button"
-                                    onClick={() => {
-                                        setActiveDay(day);
-                                        setSlotError(null);
-                                    }}
-                                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
-                                        isSelected
-                                            ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
-                                            : 'bg-white text-emerald-950 border-emerald-200 hover:bg-emerald-50'
+                                <span
+                                    className={`text-xs font-bold mt-0.5 w-4 shrink-0 flex items-center justify-center ${
+                                        isActive || isDone ? 'text-[#059669]' : 'text-slate-400'
                                     }`}
                                 >
-                                    <span>{day}</span>
-                                    <span
-                                        className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                            isSelected
-                                                ? 'bg-white/20 text-white'
-                                                : count > 0
-                                                    ? 'bg-emerald-100 text-emerald-800'
-                                                    : 'bg-slate-100 text-slate-500'
+                                    {isDone ? <Check size={14} strokeWidth={2.5} /> : s.id}
+                                </span>
+                                <div className="min-w-0">
+                                    <div
+                                        className={`text-xs font-semibold ${
+                                            isActive ? 'text-[#059669]' : 'text-slate-900'
                                         }`}
                                     >
-                                        {count}
-                                    </span>
-                                </button>
-                            );
-                        })}
+                                        {s.title}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 mt-0.5">
+                                        {s.desc}
+                                    </div>
+                                </div>
+                            </button>
+                        );
+                    })}
+
+                    <div className="pt-4 mt-4 border-t border-slate-100 px-2 text-[11px] text-slate-400 leading-relaxed">
+                        Changes are saved when you create the class.
                     </div>
+                </div>
 
-                    {/* Split Workspace: Add Period Form (Left) + Day Schedule List & Duplicate Day Tool (Right) */}
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                        {/* Left: Add Subject Schedule to Active Day */}
-                        <form
-                            onSubmit={handleAddDraftSlot}
-                            className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs"
-                        >
-                            <div className="flex items-center justify-between">
-                                <h3 className="text-sm font-black text-slate-900 m-0 flex items-center gap-2">
-                                    <Plus size={16} className="text-emerald-600" />
-                                    <span>Add Subject to {activeDay}</span>
-                                </h3>
-                                <span className="text-[11px] font-bold text-emerald-700">Multiple allowed</span>
+                {/* Right Step Content Card (9 cols) */}
+                <div className="lg:col-span-9 bg-white border border-slate-200/90 rounded-xl p-6">
+                    {/* STEP 1: Class Details */}
+                    {step === 1 && (
+                        <div className="space-y-5">
+                            <div className="pb-4 border-b border-slate-100">
+                                <h2 className="text-base font-bold text-slate-900 m-0">
+                                    Class details
+                                </h2>
+                                <p className="text-xs text-slate-500 mt-1 mb-0">
+                                    Enter the section name, grade level, room, and optional class adviser.
+                                </p>
                             </div>
 
-                            {slotError && (
-                                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-start gap-2">
-                                    <AlertTriangle size={15} className="text-rose-600 shrink-0 mt-0.5" />
-                                    <span>{slotError}</span>
-                                </div>
-                            )}
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Subject (Grade {classroomForm.grade_level} &bull; {classroomForm.curriculum_version}) *
-                                </label>
-                                <select
-                                    required
-                                    value={slotForm.subject_id}
-                                    onChange={(e) =>
-                                        setSlotForm({ ...slotForm, subject_id: e.target.value, teacher_id: '' })
-                                    }
-                                    className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
-                                >
-                                    <option value="">
-                                        {gradeSubjects.length === 0
-                                            ? 'No active school-offered subjects for this grade & curriculum...'
-                                            : 'Select Offered Subject...'}
-                                    </option>
-                                    {gradeSubjects.map((s) => (
-                                        <option key={s.id} value={s.id}>
-                                            {s.code} — {s.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Qualified Teacher (or TBA)
-                                </label>
-                                <select
-                                    value={slotForm.teacher_id}
-                                    onChange={(e) => setSlotForm({ ...slotForm, teacher_id: e.target.value })}
-                                    className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
-                                >
-                                    <option value="">
-                                        {gradeTeachers.length === 0
-                                            ? 'TBA — To Be Assigned (No qualified teacher available)'
-                                            : 'TBA — To Be Assigned (or select qualified teacher)'}
-                                    </option>
-                                    {gradeTeachers.map((t) => {
-                                        const check = getTeacherDayCheck(
-                                            t.id,
-                                            activeDay,
-                                            slotForm.start_time,
-                                            slotForm.end_time
-                                        );
-                                        const disabled = Boolean(check.conflict) || check.isDailyCapReached;
-                                        const tag = check.conflict
-                                            ? `[OCCUPIED ${formatTime12h(check.conflict.start_time)}]`
-                                            : check.isDailyCapReached
-                                                ? `[CAP ${check.dailyCount}/${check.cap}]`
-                                                : `[VACANT]`;
-                                        return (
-                                            <option key={t.id} value={t.id} disabled={disabled}>
-                                                {t.name} {tag}
-                                            </option>
-                                        );
-                                    })}
-                                </select>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        Start Time *
-                                    </label>
-                                    <input
-                                        type="time"
-                                        required
-                                        value={slotForm.start_time}
-                                        onChange={(e) => setSlotForm({ ...slotForm, start_time: e.target.value })}
-                                        className="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        End Time *
-                                    </label>
-                                    <input
-                                        type="time"
-                                        required
-                                        value={slotForm.end_time}
-                                        onChange={(e) => setSlotForm({ ...slotForm, end_time: e.target.value })}
-                                        className="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Quick Time Presets */}
-                            <div>
-                                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1.5">
-                                    Quick Time Presets
-                                </span>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {QUICK_TIME_PRESETS.map((p) => {
-                                        const isPresetActive =
-                                            slotForm.start_time === p.start && slotForm.end_time === p.end;
-                                        return (
-                                            <button
-                                                key={p.label}
-                                                type="button"
-                                                onClick={() =>
-                                                    setSlotForm({ ...slotForm, start_time: p.start, end_time: p.end })
-                                                }
-                                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors ${
-                                                    isPresetActive
-                                                        ? 'bg-emerald-600 text-white border-emerald-600'
-                                                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                                                }`}
-                                            >
-                                                {p.label}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        Room / Venue
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Class name *
                                     </label>
                                     <input
                                         type="text"
-                                        value={slotForm.room}
-                                        placeholder={classroomForm.room || 'Room TBA'}
-                                        onChange={(e) => setSlotForm({ ...slotForm, room: e.target.value })}
-                                        className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
+                                        required
+                                        value={form.name}
+                                        onChange={(e) => setForm({ ...form, name: e.target.value })}
+                                        placeholder="e.g. Grade 7 – Narra"
+                                        className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
                                     />
                                 </div>
 
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        Session Type
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Section name *
+                                    </label>
+                                    <input
+                                        type="text"
+                                        required
+                                        value={form.section}
+                                        onChange={(e) => setForm({ ...form, section: e.target.value })}
+                                        placeholder="e.g. Narra"
+                                        className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Grade level *
                                     </label>
                                     <select
-                                        value={slotForm.session_type}
-                                        onChange={(e) => setSlotForm({ ...slotForm, session_type: e.target.value })}
-                                        className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-600 transition-all"
+                                        value={form.grade_level}
+                                        onChange={(e) => {
+                                            const gl = parseInt(e.target.value, 10);
+                                            const isShs = gl >= 11;
+                                            const defaultCv = resolveDefaultCurriculum(gl);
+                                            setForm({
+                                                ...form,
+                                                grade_level: gl,
+                                                curriculum_version: defaultCv,
+                                                track: isShs
+                                                    ? defaultCv === 'Strengthened SHS'
+                                                        ? 'Academic'
+                                                        : 'Academic Track'
+                                                    : 'Junior High School',
+                                                strand: isShs
+                                                    ? defaultCv === 'Strengthened SHS'
+                                                        ? 'Academic'
+                                                        : 'STEM'
+                                                    : 'JHS General',
+                                                adviser_id: '',
+                                            });
+                                            setDraftSchedules([]);
+                                        }}
+                                        className="w-full px-3 py-2.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
                                     >
-                                        <option value="lecture">Lecture / Class</option>
-                                        <option value="laboratory">Laboratory</option>
-                                        <option value="remedial">Remedial</option>
+                                        {[7, 8, 9, 10, 11, 12].map((g) => (
+                                            <option key={g} value={g}>
+                                                Grade {g} &middot; {g >= 11 ? 'Senior high school' : 'Junior high school'}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Curriculum version *
+                                    </label>
+                                    <select
+                                        value={form.curriculum_version}
+                                        onChange={(e) => {
+                                            const cv = e.target.value;
+                                            const isShs = Number(form.grade_level) >= 11;
+                                            setForm({
+                                                ...form,
+                                                curriculum_version: cv,
+                                                track: isShs
+                                                    ? cv === 'Strengthened SHS'
+                                                        ? 'Academic'
+                                                        : 'Academic Track'
+                                                    : 'Junior High School',
+                                                strand: isShs
+                                                    ? cv === 'Strengthened SHS'
+                                                        ? 'Academic'
+                                                        : 'STEM'
+                                                    : 'JHS General',
+                                            });
+                                            setDraftSchedules([]);
+                                        }}
+                                        className="w-full px-3 py-2.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                    >
+                                        {Number(form.grade_level) <= 10 ? (
+                                            <>
+                                                <option value="MATATAG">MATATAG (Revised K to 10)</option>
+                                                <option value="Legacy JHS">Legacy K to 12 JHS</option>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <option value="Strengthened SHS">Strengthened SHS Curriculum</option>
+                                                <option value="Legacy SHS">Legacy K to 12 SHS</option>
+                                            </>
+                                        )}
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Classification / strand *
+                                    </label>
+                                    <select
+                                        value={form.strand}
+                                        onChange={(e) => setForm({ ...form, strand: e.target.value })}
+                                        className="w-full px-3 py-2.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                    >
+                                        {(STRANDS_BY_TRACK[form.track] || STRANDS_BY_TRACK['Junior High School']).map((s) => (
+                                            <option key={s.code} value={s.code}>{s.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Room / building location *
+                                    </label>
+                                    <input
+                                        type="text"
+                                        required
+                                        value={form.room}
+                                        onChange={(e) => setForm({ ...form, room: e.target.value })}
+                                        placeholder="e.g. Room 204"
+                                        className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Maximum capacity *
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        max={120}
+                                        value={form.max_capacity}
+                                        onChange={(e) => setForm({ ...form, max_capacity: e.target.value })}
+                                        className="w-full px-3.5 py-2.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Class shift *
+                                    </label>
+                                    <select
+                                        value={form.shift}
+                                        onChange={(e) => setForm({ ...form, shift: e.target.value })}
+                                        className="w-full px-3 py-2.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                    >
+                                        <option value="Whole Day Shift">Whole day shift</option>
+                                        <option value="Morning Shift">Morning shift</option>
+                                        <option value="Afternoon Shift">Afternoon shift</option>
                                     </select>
                                 </div>
                             </div>
 
-                            <button
-                                type="submit"
-                                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white border-0 cursor-pointer shadow-xs transition-all"
-                            >
-                                <Plus size={15} />
-                                <span>Add Schedule to {activeDay}</span>
-                            </button>
-                        </form>
-
-                        {/* Right: Day Schedule List + Duplicate Day Tool */}
-                        <div className="lg:col-span-7 space-y-5">
-                            {/* Duplicate Day Tool */}
-                            <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4">
-                                <div className="flex items-center gap-2 text-xs font-black text-emerald-950 uppercase tracking-wider mb-3">
-                                    <Copy size={14} className="text-emerald-700" />
-                                    <span>Duplicate Day Schedule to Other Days</span>
+                            <div className="pt-2 border-t border-slate-100">
+                                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Class adviser (optional)
+                                </label>
+                                <select
+                                    value={form.adviser_id}
+                                    onChange={(e) => setForm({ ...form, adviser_id: e.target.value })}
+                                    className="w-full px-3 py-2.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                >
+                                    <option value="">TBA — Assign later</option>
+                                    {eligibleAdvisers.map((t) => {
+                                        const busyClass = classes.find((c) => Number(c.adviser_id) === Number(t.id));
+                                        return (
+                                            <option key={t.id} value={t.id} disabled={Boolean(busyClass)}>
+                                                {t.name} ({t.specialization || 'Faculty'})
+                                                {busyClass
+                                                    ? ` — Adviser of ${busyClass.name}`
+                                                    : ' — Available · Subject teacher'}
+                                            </option>
+                                        );
+                                    })}
+                                </select>
+                                <div className="text-[11px] text-slate-400 mt-1.5">
+                                    Showing Grade {form.grade_level} adviser-eligible teachers. Subject teachers without an advisory section can be assigned here, or change a teacher&apos;s grade level under Teachers &rarr; Academic role.
                                 </div>
+                            </div>
+                        </div>
+                    )}
 
-                                <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-wrap">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-xs font-bold text-emerald-900">Copy from:</span>
+                    {/* STEP 2: Weekly Timetable (Optional, Multi-Day Chips + Live Grid) */}
+                    {step === 2 && (
+                        <div className="space-y-5">
+                            <div className="pb-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                    <h2 className="text-base font-bold text-slate-900 m-0">
+                                        Weekly timetable
+                                    </h2>
+                                    <p className="text-xs text-slate-500 mt-1 mb-0">
+                                        Optional — add initial class periods now or skip and schedule later inside Class workspace.
+                                    </p>
+                                </div>
+                                <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium self-start sm:self-auto">
+                                    {draftSchedules.length} period{draftSchedules.length === 1 ? '' : 's'} added
+                                </span>
+                            </div>
+
+                            {/* Clean Inline Period Composer */}
+                            <form
+                                onSubmit={handleAddDraftPeriod}
+                                className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-4"
+                            >
+                                {slotError && (
+                                    <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+                                        <AlertCircle size={14} className="shrink-0" />
+                                        <span>{slotError}</span>
+                                    </div>
+                                )}
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                            Subject *
+                                        </label>
                                         <select
-                                            value={duplicateSourceDay}
-                                            onChange={(e) => setDuplicateSourceDay(e.target.value)}
-                                            className="px-3 py-1.5 text-xs font-bold bg-white border border-emerald-200 rounded-xl outline-none focus:border-emerald-600"
+                                            value={slotForm.subject_id}
+                                            onChange={(e) =>
+                                                setSlotForm({ ...slotForm, subject_id: e.target.value, teacher_id: '' })
+                                            }
+                                            className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
                                         >
-                                            {DAYS_OF_WEEK.map((d) => (
-                                                <option key={d} value={d}>
-                                                    {d} ({draftSchedules.filter((s) => s.day_of_week === d).length})
+                                            <option value="">Select a subject</option>
+                                            {gradeSubjects.map((s) => (
+                                                <option key={s.id} value={s.id}>
+                                                    {s.name} ({s.code})
                                                 </option>
                                             ))}
                                         </select>
                                     </div>
 
-                                    <div className="flex items-center gap-1.5 flex-wrap flex-1">
-                                        <span className="text-xs font-bold text-emerald-900">To:</span>
-                                        {DAYS_OF_WEEK.filter((d) => d !== duplicateSourceDay).map((target) => {
-                                            const checked = duplicateTargetDays.includes(target);
-                                            return (
-                                                <button
-                                                    key={target}
-                                                    type="button"
-                                                    onClick={() =>
-                                                        setDuplicateTargetDays((prev) =>
-                                                            prev.includes(target)
-                                                                ? prev.filter((x) => x !== target)
-                                                                : [...prev, target]
-                                                        )
-                                                    }
-                                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                                                        checked
-                                                            ? 'bg-emerald-700 text-white border-emerald-700'
-                                                            : 'bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-100'
-                                                    }`}
-                                                >
-                                                    {target.slice(0, 3)}
-                                                </button>
-                                            );
-                                        })}
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                            Teacher
+                                        </label>
+                                        <select
+                                            value={slotForm.teacher_id}
+                                            onChange={(e) => setSlotForm({ ...slotForm, teacher_id: e.target.value })}
+                                            className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                        >
+                                            <option value="">TBA — Assign later</option>
+                                            {gradeTeachers.map((t) => (
+                                                <option key={t.id} value={t.id}>
+                                                    {t.name} ({t.specialization || 'Faculty'})
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-end">
+                                    <div className="sm:col-span-6">
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                            Days *
+                                        </label>
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            {DAYS_OF_WEEK.map((day) => {
+                                                const active = slotForm.selectedDays.includes(day);
+                                                return (
+                                                    <button
+                                                        key={day}
+                                                        type="button"
+                                                        onClick={() => toggleSlotDay(day)}
+                                                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                                                            active
+                                                                ? 'bg-[#059669] text-white border-[#059669]'
+                                                                : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                                                        }`}
+                                                    >
+                                                        {day.slice(0, 3)}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
                                     </div>
 
+                                    <div className="sm:col-span-3">
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                            Start time *
+                                        </label>
+                                        <input
+                                            type="time"
+                                            value={slotForm.start_time}
+                                            onChange={(e) => setSlotForm({ ...slotForm, start_time: e.target.value })}
+                                            className="w-full px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                        />
+                                    </div>
+
+                                    <div className="sm:col-span-3">
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                            End time *
+                                        </label>
+                                        <input
+                                            type="time"
+                                            value={slotForm.end_time}
+                                            onChange={(e) => setSlotForm({ ...slotForm, end_time: e.target.value })}
+                                            className="w-full px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#059669]"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="flex justify-end">
+                                    <button
+                                        type="submit"
+                                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold border-0 cursor-pointer transition-colors"
+                                    >
+                                        <Plus size={14} />
+                                        <span>Add period to selected days</span>
+                                    </button>
+                                </div>
+                            </form>
+
+                            {/* Live Draft Weekly Timetable Grid */}
+                            <WeeklyTimetableGrid
+                                schedules={draftSchedules}
+                                perspective="section"
+                                compact={true}
+                                hours={['07:00', '08:00', '09:00', '10:00', '11:00', '13:00']}
+                                showIconInEmpty={false}
+                                emptyTitle="No periods added yet"
+                                emptyDescription="Add class periods above, or click Continue to review to create the class and schedule later."
+                                editable={true}
+                                onDeleteSlot={handleDeleteDraftSlot}
+                            />
+                        </div>
+                    )}
+
+                    {/* STEP 3: Review */}
+                    {step === 3 && (
+                        <div className="space-y-5">
+                            <div className="pb-4 border-b border-slate-100">
+                                <h2 className="text-base font-bold text-slate-900 m-0">
+                                    Review class details
+                                </h2>
+                                <p className="text-xs text-slate-500 mt-1 mb-0">
+                                    Check the draft before creating this class section.
+                                </p>
+                            </div>
+
+                            <div className="pb-4 border-b border-slate-100">
+                                <div className="flex items-center justify-between mb-3">
+                                    <span className="text-xs font-bold text-slate-900">Class details</span>
                                     <button
                                         type="button"
-                                        onClick={handleDuplicateDay}
-                                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-[#00563F] hover:bg-emerald-900 text-white border-0 cursor-pointer shadow-xs transition-colors"
+                                        onClick={() => setStep(1)}
+                                        className="text-xs font-semibold text-[#059669] bg-transparent border-0 cursor-pointer"
                                     >
-                                        <Copy size={13} />
-                                        <span>Duplicate</span>
+                                        Edit
                                     </button>
+                                </div>
+
+                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
+                                    <div>
+                                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                            CLASS NAME
+                                        </div>
+                                        <div className="font-semibold text-slate-900 mt-0.5">{form.name}</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                            GRADE &amp; STRAND
+                                        </div>
+                                        <div className="font-semibold text-slate-900 mt-0.5">
+                                            Grade {form.grade_level} &middot; {form.strand}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                            ROOM
+                                        </div>
+                                        <div className="font-semibold text-slate-900 mt-0.5">{form.room}</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                            CAPACITY
+                                        </div>
+                                        <div className="font-semibold text-slate-900 mt-0.5">
+                                            {form.max_capacity} seats
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                            SHIFT
+                                        </div>
+                                        <div className="font-semibold text-slate-900 mt-0.5">{form.shift}</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                            CLASS ADVISER
+                                        </div>
+                                        <div className="font-semibold text-slate-900 mt-0.5">
+                                            {selectedAdviser?.name || 'TBA'}
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
 
-                            {/* Scheduled Subjects List for Active Day */}
-                            <div className="bg-white border border-emerald-200 rounded-2xl overflow-hidden">
-                                <div className="px-5 py-3.5 bg-emerald-100/70 border-b border-emerald-200 flex items-center justify-between">
-                                    <div className="flex items-center gap-2 text-xs font-black text-emerald-950 uppercase tracking-wider">
-                                        <CalendarCheck size={15} className="text-emerald-700" />
-                                        <span>{activeDay} Schedule Entries ({activeDayEntries.length})</span>
-                                    </div>
-                                    {activeDayEntries.length > 0 && duplicateSourceDay !== activeDay && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setDuplicateSourceDay(activeDay)}
-                                            className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 bg-transparent border-0 cursor-pointer"
-                                        >
-                                            Use {activeDay} as copy source
-                                        </button>
-                                    )}
+                            <div>
+                                <div className="flex items-center justify-between mb-3">
+                                    <span className="text-xs font-bold text-slate-900">Weekly timetable</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setStep(2)}
+                                        className="text-xs font-semibold text-[#059669] bg-transparent border-0 cursor-pointer"
+                                    >
+                                        Edit
+                                    </button>
                                 </div>
 
-                                {activeDayEntries.length === 0 ? (
-                                    <div className="p-8 text-center">
-                                        <BookOpen size={28} className="mx-auto text-emerald-300 mb-2" />
-                                        <p className="text-xs font-bold text-emerald-950 m-0">
-                                            No subjects scheduled for {activeDay} yet.
-                                        </p>
-                                        <p className="text-[11px] text-emerald-700/80 mt-1 mb-0">
-                                            Add one or more subjects using the form on the left, or duplicate another day&apos;s timetable.
-                                        </p>
+                                {draftSchedules.length === 0 ? (
+                                    <div className="text-xs text-slate-500">
+                                        No periods scheduled yet — this class will start as <strong>Not scheduled</strong> and you can add periods inside Class workspace.
                                     </div>
                                 ) : (
-                                    <div className="divide-y divide-emerald-100">
-                                        {activeDayEntries.map((entry) => {
-                                            const subj = subjects.find((s) => Number(s.id) === Number(entry.subject_id));
-                                            const tchr = teachers.find((t) => Number(t.id) === Number(entry.teacher_id));
-                                            return (
-                                                <div
-                                                    key={entry.localId}
-                                                    className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-emerald-50/40 transition-colors"
-                                                >
-                                                    <div className="min-w-0">
-                                                        <div className="flex items-center gap-2 flex-wrap">
-                                                            <span className="px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-emerald-100 text-emerald-900">
-                                                                {formatTime12h(entry.start_time)} – {formatTime12h(entry.end_time)}
-                                                            </span>
-                                                            <span className="text-sm font-extrabold text-slate-900">
-                                                                {subj?.name || 'Subject'}
-                                                            </span>
-                                                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
-                                                                {entry.session_type}
-                                                            </span>
-                                                        </div>
-                                                        <div className="text-xs text-slate-600 font-medium mt-1 flex items-center gap-3 flex-wrap">
-                                                            <span className="inline-flex items-center gap-1">
-                                                                <User size={12} className="text-emerald-600" />
-                                                                {tchr?.name || 'TBA (To Be Assigned)'}
-                                                            </span>
-                                                            <span className="inline-flex items-center gap-1">
-                                                                <MapPin size={12} className="text-emerald-600" />
-                                                                {entry.room}
-                                                            </span>
-                                                        </div>
-                                                    </div>
-
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleRemoveDraftSlot(entry.localId)}
-                                                        title="Remove period"
-                                                        className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 bg-transparent cursor-pointer transition-colors"
-                                                    >
-                                                        <Trash2 size={15} />
-                                                    </button>
-                                                </div>
-                                            );
-                                        })}
+                                    <div className="text-xs text-slate-700 font-medium">
+                                        {draftSchedules.length} period{draftSchedules.length === 1 ? '' : 's'} ready to save with this class.
                                     </div>
                                 )}
                             </div>
                         </div>
-                    </div>
-
-                    {/* Step 2 Navigation */}
-                    <div className="pt-4 border-t border-slate-200 flex items-center justify-between gap-3 flex-wrap">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setStepError(null);
-                                setStep(1);
-                            }}
-                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-600 border-0 cursor-pointer transition-colors"
-                        >
-                            <ChevronLeft size={15} />
-                            <span>Back: Classroom Information</span>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={handleStep2Next}
-                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white border-0 cursor-pointer shadow-xs transition-all"
-                        >
-                            <span>Next: Review &amp; Create</span>
-                            <ChevronRight size={15} />
-                        </button>
-                    </div>
+                    )}
                 </div>
-            )}
+            </div>
 
-            {/* =================================================================
-                STEP 3: REVIEW AND FINAL ATOMIC CREATION
-               ================================================================= */}
-            {step === 3 && (
-                <div className="p-6 sm:p-8 space-y-6">
-                    <NotificationBanner
-                        variant="info"
-                        badge="FINAL REVIEW"
-                        title="Confirm Classroom & Timetable Details"
-                        message="Review all classroom details and scheduled subjects below. Clicking Create Classroom will save everything together as one complete operation."
-                        compact
-                    />
+            {/* Bottom Action Footer Bar (Exact Match to Add Teacher) */}
+            <div className="bg-white border border-slate-200/90 rounded-xl px-5 py-3.5 flex items-center justify-between gap-3">
+                <button
+                    type="button"
+                    onClick={onCancel}
+                    className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                    Cancel
+                </button>
 
-                    {/* Review Section 1: Classroom Information */}
-                    <div className="bg-emerald-50/50 border border-emerald-200 rounded-2xl p-5">
-                        <div className="flex items-center justify-between mb-4 pb-3 border-b border-emerald-200/70">
-                            <div className="flex items-center gap-2 text-sm font-black text-emerald-950">
-                                <School size={17} className="text-emerald-700" />
-                                <span>Classroom Information</span>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setStep(1)}
-                                className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-900 bg-white border border-emerald-200 px-3 py-1.5 rounded-lg cursor-pointer"
-                            >
-                                <Edit3 size={13} />
-                                <span>Edit Info</span>
-                            </button>
-                        </div>
+                <div className="flex items-center gap-2.5">
+                    {step > 1 && (
+                        <button
+                            type="button"
+                            onClick={() => setStep((s) => Math.max(1, s - 1))}
+                            className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer transition-colors"
+                        >
+                            Back
+                        </button>
+                    )}
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-                            <div>
-                                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Display Name</span>
-                                <span className="font-black text-slate-900 text-sm">{classroomForm.name}</span>
-                            </div>
-                            <div>
-                                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Section</span>
-                                <span className="font-bold text-slate-800">{classroomForm.section}</span>
-                            </div>
-                            <div>
-                                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Grade &amp; Strand</span>
-                                <span className="font-bold text-slate-800">
-                                    Grade {classroomForm.grade_level} &bull; {classroomForm.curriculum_version} &bull; {classroomForm.strand}
-                                </span>
-                            </div>
-                            <div>
-                                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Room / Venue</span>
-                                <span className="font-bold text-slate-800">{classroomForm.room}</span>
-                            </div>
-                            <div>
-                                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Class Adviser</span>
-                                <span className="font-bold text-slate-800">
-                                    {selectedAdviserObj?.name || 'TBA (To Be Assigned)'}
-                                </span>
-                            </div>
-                            <div>
-                                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Seat Capacity</span>
-                                <span className="font-bold text-slate-800">{classroomForm.max_capacity} students</span>
-                            </div>
-                            <div>
-                                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Shift</span>
-                                <span className="font-bold text-slate-800">{classroomForm.shift}</span>
-                            </div>
-                            <div>
-                                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Total Periods</span>
-                                <span className="font-black text-emerald-700">{draftSchedules.length} weekly session(s)</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Review Section 2: Configured Timetable by Day */}
-                    <div className="bg-white border border-emerald-200 rounded-2xl p-5">
-                        <div className="flex items-center justify-between mb-4 pb-3 border-b border-emerald-100">
-                            <div className="flex items-center gap-2 text-sm font-black text-emerald-950">
-                                <CalendarCheck size={17} className="text-emerald-700" />
-                                <span>Configured Timetable ({draftSchedules.length} Scheduled Entries)</span>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setStep(2)}
-                                className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg cursor-pointer"
-                            >
-                                <Edit3 size={13} />
-                                <span>Edit Timetable</span>
-                            </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                            {DAYS_OF_WEEK.map((day) => {
-                                const dayList = draftSchedules
-                                    .filter((d) => d.day_of_week === day)
-                                    .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
-                                return (
-                                    <div key={day} className="rounded-xl border border-emerald-200/80 bg-emerald-50/30 p-3.5">
-                                        <div className="flex items-center justify-between mb-2.5 pb-1.5 border-b border-emerald-200/60">
-                                            <span className="text-xs font-black text-emerald-950 uppercase tracking-wider">
-                                                {day}
-                                            </span>
-                                            <span className="text-[11px] font-bold text-emerald-700">
-                                                {dayList.length} period{dayList.length === 1 ? '' : 's'}
-                                            </span>
-                                        </div>
-
-                                        {dayList.length === 0 ? (
-                                            <div className="text-[11px] text-slate-400 italic py-2">
-                                                No periods scheduled
-                                            </div>
-                                        ) : (
-                                            <div className="space-y-2">
-                                                {dayList.map((entry) => {
-                                                    const subj = subjects.find((s) => Number(s.id) === Number(entry.subject_id));
-                                                    const tchr = teachers.find((t) => Number(t.id) === Number(entry.teacher_id));
-                                                    return (
-                                                        <div
-                                                            key={entry.localId}
-                                                            className="bg-white rounded-lg border border-emerald-100 p-2.5 text-xs"
-                                                        >
-                                                            <div className="font-extrabold text-emerald-800 text-[11px]">
-                                                                {formatTime12h(entry.start_time)} – {formatTime12h(entry.end_time)}
-                                                            </div>
-                                                            <div className="font-bold text-slate-900 mt-0.5">
-                                                                {subj?.name || 'Subject'}
-                                                            </div>
-                                                            <div className="text-[11px] text-slate-500 mt-0.5">
-                                                                {tchr?.name || 'Teacher'} &bull; {entry.room}
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    {/* Step 3 Final Submission Controls */}
-                    <div className="pt-4 border-t border-slate-200 flex items-center justify-between gap-3 flex-wrap">
+                    {step < 3 ? (
+                        <button
+                            type="button"
+                            onClick={handleNext}
+                            className="px-5 py-2 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold border-0 cursor-pointer transition-colors"
+                        >
+                            {step === 1 ? 'Continue to timetable' : 'Continue to review'}
+                        </button>
+                    ) : (
                         <button
                             type="button"
                             disabled={submitting}
-                            onClick={() => {
-                                setStepError(null);
-                                setStep(2);
-                            }}
-                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-600 border-0 cursor-pointer transition-colors disabled:opacity-50"
+                            onClick={handleCreate}
+                            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#059669] hover:bg-[#047857] disabled:opacity-60 text-white text-xs font-semibold border-0 cursor-pointer transition-colors"
                         >
-                            <ChevronLeft size={15} />
-                            <span>Back: Timetable Scheduling</span>
+                            {submitting && <Loader2 size={14} className="animate-spin" />}
+                            <span>{submitting ? 'Creating...' : 'Create class'}</span>
                         </button>
-
-                        <button
-                            type="button"
-                            disabled={submitting}
-                            onClick={handleFinalCreateClassroom}
-                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white border-0 cursor-pointer transition-colors disabled:opacity-50"
-                        >
-                            <Sparkles size={15} />
-                            <span>{submitting ? 'Creating Classroom & Timetable...' : 'Create Classroom'}</span>
-                        </button>
-                    </div>
+                    )}
                 </div>
-            )}
+            </div>
         </div>
     );
 }
-

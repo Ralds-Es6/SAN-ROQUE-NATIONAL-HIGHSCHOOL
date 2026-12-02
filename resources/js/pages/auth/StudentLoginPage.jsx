@@ -5,14 +5,22 @@ export default function StudentLoginPage({ onLogin, onNavigatePortal }) {
     return (
         <LoginCard
             role="student"
+            workspaceEyebrow="YOUR STUDENT WORKSPACE"
+            heroTitle="A clearer view of your school day."
+            heroSubtitle="Find your weekly schedule, see your subjects, and keep a copy of your timetable."
+            highlights={[
+                'Your weekly schedule',
+                'Subjects and teachers',
+                'A timetable you can print',
+            ]}
+            portalBadge="STUDENT PORTAL"
             title="Student sign in"
-            subtitle="Access your class timetable and quarterly grades."
-            emailLabel="Student email"
-            emailPlaceholder="student@srnhs.edu.ph"
-            defaultEmail="student@srnhs.edu.ph"
-            defaultPassword="password"
-            submitLabel="Sign in"
-            notice="Student accounts are created by the school administration. If you don't have credentials yet, please contact the registrar or your adviser."
+            subtitle="Use the account provided by your school."
+            emailLabel="Student email / LRN"
+            emailPlaceholder="Enter your student email or LRN"
+            submitLabel="Sign in as student"
+            submitCaption="For enrolled students of San Roque National High School."
+            bottomFootnote="Faculty and administrators: use your private portal link."
             onLogin={onLogin}
             onNavigatePortal={onNavigatePortal}
         />

@@ -69,7 +69,7 @@ export default function Pagination({
             </div>
 
             {/* Navigation controls */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
                 {/* Previous / Backward Button */}
                 <button
                     type="button"
@@ -93,7 +93,7 @@ export default function Pagination({
                 </button>
 
                 {/* Page Number Buttons */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.25rem' }}>
                     {getPageNumbers().map((p, idx) => {
                         if (p === '...') {
                             return (

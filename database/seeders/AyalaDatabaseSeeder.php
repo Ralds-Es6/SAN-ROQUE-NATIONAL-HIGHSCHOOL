@@ -10,6 +10,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class AyalaDatabaseSeeder extends Seeder
 {
@@ -73,11 +74,15 @@ class AyalaDatabaseSeeder extends Seeder
             ]
         );
 
+        $existingTeacher = Teacher::where('email', $cfg['email'])->first();
+        $teacherUuid = $existingTeacher?->uuid ?: (string) Str::uuid();
+
         $teacher = Teacher::updateOrCreate(
             ['email' => $cfg['email']],
             [
+                'uuid' => $teacherUuid,
                 'user_id' => $user->id,
-                'employee_id' => $cfg['employee_id'] ?: 'T-001',
+                'employee_id' => $cfg['employee_id'] ?: $teacherUuid,
                 'name' => $cfg['name'] ?: 'Faculty Member',
                 'position' => $cfg['position'] ?: 'Teacher I',
                 'specialization' => $cfg['specialization'] ?: 'General Education',
@@ -102,8 +107,8 @@ class AyalaDatabaseSeeder extends Seeder
     protected function seedStudentAccount(?User $adminUser, ?Teacher $teacher): ?Student
     {
         $cfg = config('seeders.student');
-        if (empty($cfg['email']) || empty($cfg['password']) || empty($cfg['lrn'])) {
-            $this->command?->warn('Skipping student seeder: SEED_STUDENT_EMAIL / SEED_STUDENT_PASSWORD / SEED_STUDENT_LRN not set in .env.');
+        if (empty($cfg['email']) || empty($cfg['password'])) {
+            $this->command?->warn('Skipping student seeder: SEED_STUDENT_EMAIL / SEED_STUDENT_PASSWORD not set in .env.');
             return null;
         }
 
@@ -136,15 +141,19 @@ class AyalaDatabaseSeeder extends Seeder
             ]
         );
 
+        $existingStudent = Student::where('email', $cfg['email'])->first();
+        $studentUuid = $existingStudent?->uuid ?: (string) Str::uuid();
+
         return Student::updateOrCreate(
-            ['lrn' => $cfg['lrn']],
+            ['email' => $cfg['email']],
             [
+                'uuid' => $studentUuid,
+                'lrn' => $cfg['lrn'] ?: $studentUuid,
                 'user_id' => $user->id,
                 'school_class_id' => $schoolClass->id,
                 'track' => $schoolClass->track,
                 'strand' => $schoolClass->strand,
                 'name' => $cfg['name'] ?: 'Student Learner',
-                'email' => $cfg['email'],
                 'verification_status' => 'verified',
                 'document_type' => 'Certificate of Registration (COR)',
                 'verified_by' => $adminUser?->id,

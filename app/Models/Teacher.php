@@ -2,17 +2,20 @@
 
 namespace App\Models;
 
+use App\Support\SchoolIdGenerator;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 class Teacher extends Model
 {
     use HasFactory;
 
     protected $fillable = [
+        'uuid',
         'user_id',
         'employee_id',
         'name',
@@ -29,6 +32,18 @@ class Teacher extends Model
         'max_classes_per_day',
         'temporary_password',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (Teacher $teacher) {
+            if (empty($teacher->uuid)) {
+                $teacher->uuid = SchoolIdGenerator::generate('teacher', $teacher->name, $teacher->created_at);
+            }
+            if (empty($teacher->employee_id)) {
+                $teacher->employee_id = $teacher->uuid;
+            }
+        });
+    }
 
     protected $casts = [
         'departments' => 'array',

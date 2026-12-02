@@ -1,45 +1,32 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
+    FileDown,
     BookOpen,
     User,
+    Clock,
     MapPin,
-    GraduationCap,
-    Calendar,
-    Printer,
-    ArrowRight,
-    School,
-    CheckCircle2,
     AlertCircle,
+    Search,
 } from 'lucide-react';
 import { srnhsApi } from '../../api/endpoints';
-import DynamicKanbanTimetable from '../../components/schedules/DynamicKanbanTimetable';
-import StatCard from '../../components/StatCard';
+import { formatTime12h } from '../../components/schedules/DynamicKanbanTimetable';
+import WeeklyTimetableGrid from '../../components/schedules/WeeklyTimetableGrid';
 import LoadingSpinner from '../../components/LoadingSpinner';
-import Badge from '../../components/Badge';
-import NotificationBanner from '../../components/notifications/NotificationBanner';
+import { getEnrollmentStatusMeta } from '../../utils/enrollmentStatus';
 
-export default function StudentPortal({ activeTab = 'dashboard', onNavigateTab }) {
+export default function StudentPortal({ activeTab = 'schedule' }) {
     const [data, setData] = useState(null);
-    const [selectedClassId, setSelectedClassId] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [subjectSearch, setSubjectSearch] = useState('');
 
-    const todayName = new Date().toLocaleDateString('en-US', { weekday: 'long' });
-    const defaultDay = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].includes(todayName)
-        ? todayName
-        : 'Monday';
-    const [selectedDay, setSelectedDay] = useState(defaultDay);
-
-    const fetchSchedule = async (classId = null) => {
+    const fetchSchedule = async () => {
         setLoading(true);
         try {
-            const res = await srnhsApi.getStudentSchedule(classId);
-            setData(res || { class_info: null, student: null, data: [] });
-            if (!classId && res?.class_info) {
-                setSelectedClassId(res.class_info.id);
-            }
+            const res = await srnhsApi.getStudentSchedule();
+            setData(res || { has_enrollment: false, class_info: null, student: null, data: [] });
         } catch (err) {
             console.error('Error fetching student schedule:', err);
-            setData((prev) => prev || { class_info: null, student: null, data: [] });
+            setData((prev) => prev || { has_enrollment: false, class_info: null, student: null, data: [] });
         } finally {
             setLoading(false);
         }
@@ -49,481 +36,257 @@ export default function StudentPortal({ activeTab = 'dashboard', onNavigateTab }
         fetchSchedule();
     }, []);
 
-    if (loading && !data) {
-        return <LoadingSpinner text="Loading San Roque NHS Student Portal..." />;
-    }
-
     const classInfo = data?.class_info;
     const student = data?.student;
     const schedules = data?.data || [];
+    const hasEnrollment = Boolean(classInfo && data?.has_enrollment !== false);
 
-    const dailySchedules = schedules
-        .filter((s) => s.day_of_week === selectedDay)
-        .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
+    // Unique subjects derived from schedules
+    const uniqueSubjects = useMemo(() => {
+        const map = new Map();
+        schedules.forEach((sched) => {
+            const key = sched.subject_id || sched.subject?.id || sched.subject?.name;
+            if (!key) return;
+            if (!map.has(key)) {
+                map.set(key, {
+                    id: key,
+                    code: sched.subject?.code || 'SUBJ',
+                    name: sched.subject?.name || 'Subject',
+                    teacher: sched.teacher?.name || 'TBA',
+                    room: sched.room || classInfo?.room || 'TBA',
+                    periods: [],
+                });
+            }
+            map.get(key).periods.push(
+                `${sched.day_of_week?.slice(0, 3)} ${formatTime12h(sched.start_time)}–${formatTime12h(sched.end_time)}`
+            );
+        });
+        return Array.from(map.values());
+    }, [schedules, classInfo]);
 
-    const todaySchedules = schedules
-        .filter(
-            (s) =>
-                s.day_of_week ===
-                (['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].includes(todayName)
-                    ? todayName
-                    : 'Monday')
-        )
-        .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
+    const filteredSubjects = useMemo(() => {
+        const q = subjectSearch.trim().toLowerCase();
+        if (!q) return uniqueSubjects;
+        return uniqueSubjects.filter((sub) =>
+            [sub.name, sub.code, sub.teacher, sub.room]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase()
+                .includes(q)
+        );
+    }, [uniqueSubjects, subjectSearch]);
 
-    const distinctSubjects =
-        data?.enrolled_subjects && data.enrolled_subjects.length > 0
-            ? data.enrolled_subjects
-            : (() => {
-                  const list = [];
-                  const seen = new Set();
-                  schedules.forEach((s) => {
-                      if (s.subject && !seen.has(s.subject.id)) {
-                          seen.add(s.subject.id);
-                          list.push({
-                              ...s.subject,
-                              teacher: s.teacher,
-                              room: s.room,
-                              is_scheduled: true,
-                          });
-                      }
-                  });
-                  return list;
-              })();
+    if (loading && !data) {
+        return <LoadingSpinner text="Loading student schedule..." />;
+    }
 
-    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+    const handleDownloadPdf = () => {
+        window.print();
+    };
 
     return (
-        <div className="space-y-5">
-            {/* ── Student Identity Header Card ── */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                    <div className="w-12 h-12 rounded-2xl bg-emerald-700 text-white flex items-center justify-center shadow-xs shrink-0">
-                        <GraduationCap size={24} />
-                    </div>
-                    <div>
-                        <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider mb-1">
-                            <span>Learner Portal &bull; S.Y. 2026–2027</span>
-                        </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                            <h1 className="text-xl font-extrabold text-slate-900 tracking-tight m-0">
-                                {student ? student.name : classInfo ? classInfo.name : 'My Schedule'}
-                            </h1>
-                            {(student?.strand || classInfo?.strand) && (
-                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
-                                    {student?.strand || classInfo?.strand} &bull;{' '}
-                                    {student?.track || classInfo?.track || 'SHS'}
-                                </span>
-                            )}
-                        </div>
-                        <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-2 flex-wrap">
-                            {student?.lrn && (
-                                <span>
-                                    LRN: <strong className="text-slate-800 font-mono">{student.lrn}</strong>
-                                </span>
-                            )}
-                            {classInfo && (
-                                <>
-                                    <span>&bull;</span>
-                                    <span>
-                                        Section: <strong className="text-emerald-700">{classInfo.name}</strong> (Grade{' '}
-                                        {classInfo.grade_level})
-                                    </span>
-                                    <span>&bull;</span>
-                                    <span>
-                                        Room: <strong className="text-slate-700">{classInfo.room || 'Academic Wing'}</strong>
-                                    </span>
-                                </>
-                            )}
-                        </div>
-                    </div>
+        <div className="space-y-6">
+            {/* ── Breadcrumb + Header ── */}
+            <div>
+                <div className="text-xs text-slate-400 font-medium mb-2">
+                    <span>Student portal</span>
+                    <span className="mx-1.5">/</span>
+                    <span className="text-slate-600">
+                        {activeTab === 'subjects' ? 'Subjects' : 'My schedule'}
+                    </span>
                 </div>
 
-                <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="btn btn-secondary text-xs py-2 px-3.5 rounded-xl font-bold inline-flex items-center gap-1.5 self-start sm:self-center"
-                >
-                    <Printer size={14} className="text-emerald-700" />
-                    <span>Print Timetable</span>
-                </button>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <h1 className="text-2xl font-bold text-slate-900 tracking-tight m-0">
+                            {activeTab === 'subjects' ? 'My subjects' : 'My schedule'}
+                        </h1>
+                        <p className="text-xs sm:text-sm text-slate-500 mt-1 mb-0">
+                            Welcome, {student?.name || 'Student'}.
+                        </p>
+                    </div>
+
+                    {hasEnrollment && (
+                        <button
+                            type="button"
+                            onClick={handleDownloadPdf}
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors cursor-pointer self-start sm:self-auto"
+                        >
+                            <FileDown size={14} className="text-slate-500" />
+                            <span>Download PDF</span>
+                        </button>
+                    )}
+                </div>
             </div>
 
-            {/* ── 4-Card KPI Summary Row ── */}
-            <div className="stats-grid">
-                <StatCard
-                    title="Assigned Section"
-                    value={classInfo?.name || 'Unassigned'}
-                    icon={School}
-                    color="teal"
-                    description={classInfo ? `Grade ${classInfo.grade_level} • ${classInfo.room || 'TBA'}` : 'Section placement'}
-                    onClick={() => onNavigateTab && onNavigateTab('classroom')}
-                />
-                <StatCard
-                    title="Enrolled Subjects"
-                    value={distinctSubjects.length}
-                    unit="subjects"
-                    icon={BookOpen}
-                    color="blue"
-                    description="Official curriculum load"
-                    onClick={() => onNavigateTab && onNavigateTab('subjects')}
-                />
-                <StatCard
-                    title="Weekly Classes"
-                    value={schedules.length}
-                    unit="sessions"
-                    icon={Calendar}
-                    color="amber"
-                    description="Scheduled weekly periods"
-                    onClick={() => onNavigateTab && onNavigateTab('schedule')}
-                />
-                <StatCard
-                    title="Homeroom Adviser"
-                    value={classInfo?.adviser?.name || 'TBA'}
-                    icon={User}
-                    color="green"
-                    description="Assigned section adviser"
-                    onClick={() => onNavigateTab && onNavigateTab('classroom')}
-                />
-            </div>
-
-            {/* ── TAB 1: STUDENT DASHBOARD ── */}
-            {activeTab === 'dashboard' && (
-                <div className="space-y-5">
-                    <NotificationBanner
-                        variant="success"
-                        badge="ENROLLED"
-                        title="Official Class Timetable Synced"
-                        message={`Your class schedule for ${classInfo?.name || 'your assigned section'} is active for S.Y. 2026–2027.`}
-                        action={
-                            onNavigateTab
-                                ? {
-                                      label: 'Weekly Matrix',
-                                      icon: ArrowRight,
-                                      onClick: () => onNavigateTab('schedule'),
-                                  }
-                                : null
-                        }
-                        dismissible
-                    />
-
-                    <div className="dashboard-grid-two">
-                        {/* Left Panel: Daily Class Schedule */}
-                        <div className="panel flex flex-col">
-                            <div className="panel-header">
-                                <div>
-                                    <h3 className="panel-title">
-                                        {selectedDay} Class Schedule
-                                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                            {dailySchedules.length} classes
-                                        </span>
-                                    </h3>
-                                    <p className="panel-subtitle">
-                                        Daily classroom subjects and assigned teachers
-                                    </p>
+            {!hasEnrollment ? (
+                <div className="bg-white border border-slate-200/90 rounded-xl py-14 px-6 text-center max-w-xl mx-auto">
+                    <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto mb-3">
+                        <AlertCircle size={22} />
+                    </div>
+                    <h2 className="text-base font-bold text-slate-900 m-0">
+                        No class section assigned yet
+                    </h2>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto mt-1.5 leading-relaxed mb-0">
+                        Your student account is active, and your class timetable will appear here once your school administrator enrolls you into a section.
+                    </p>
+                </div>
+            ) : (
+                <>
+                    {/* ── Soft Mint Student Class Strip (Exact Figma) ── */}
+                    <div className="bg-[#EAF6F0] border border-emerald-200/70 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-8 flex-1">
+                            <div>
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-800/75">
+                                    GRADE &amp; SECTION
                                 </div>
-
-                                <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200/70 gap-1">
-                                    {days.map((day) => {
-                                        const isSelected = selectedDay === day;
-                                        return (
-                                            <button
-                                                key={day}
-                                                type="button"
-                                                onClick={() => setSelectedDay(day)}
-                                                className={`px-2.5 py-1.5 rounded-lg text-xs transition-all cursor-pointer border-0 ${
-                                                    isSelected
-                                                        ? 'bg-[#00563F] text-white font-bold shadow-xs'
-                                                        : 'bg-transparent text-slate-600 font-semibold hover:text-slate-900'
-                                                }`}
-                                            >
-                                                {day.substring(0, 3)}
-                                            </button>
-                                        );
-                                    })}
+                                <div className="text-sm font-bold text-slate-900 mt-0.5">
+                                    {classInfo.name}
                                 </div>
                             </div>
 
-                            <div className="space-y-2.5 flex-1">
-                                {dailySchedules.length > 0 ? (
-                                    dailySchedules.map((item) => (
-                                        <div key={item.id} className="schedule-item-card flex items-center justify-between gap-3">
-                                            <div className="flex items-center gap-3 min-w-0">
-                                                <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-center shrink-0 min-w-[88px]">
-                                                    <div className="text-xs font-extrabold font-mono">
-                                                        {item.start_time?.substring(0, 5)}
-                                                    </div>
-                                                    <div className="text-[10px] text-emerald-600 font-mono">
-                                                        – {item.end_time?.substring(0, 5)}
-                                                    </div>
-                                                </div>
-                                                <div className="min-w-0">
-                                                    <div className="text-sm font-bold text-slate-900 truncate">
-                                                        {item.subject?.name}
-                                                    </div>
-                                                    <div className="text-xs text-slate-500 mt-0.5">
-                                                        Teacher:{' '}
-                                                        <strong className="text-slate-700">
-                                                            {item.teacher?.name || 'TBA'}
-                                                        </strong>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 shrink-0">
-                                                <MapPin size={12} className="text-emerald-600" />
-                                                {item.room || classInfo?.room || 'Building J'}
-                                            </span>
-                                        </div>
-                                    ))
-                                ) : (
-                                    <div className="text-center py-12 px-4 rounded-xl bg-slate-50 border border-dashed border-slate-200">
-                                        <Calendar size={28} className="text-slate-300 mx-auto mb-2" />
-                                        <p className="m-0 font-bold text-sm text-slate-700">
-                                            No classes scheduled for {selectedDay}
-                                        </p>
-                                        <span className="text-xs text-slate-400 mt-1 block">
-                                            Select another weekday or view your weekly timetable.
-                                        </span>
-                                    </div>
+                            <div className="sm:border-l sm:border-emerald-200/80 sm:pl-6">
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-800/75">
+                                    ROOM
+                                </div>
+                                <div className="text-sm font-semibold text-slate-800 mt-0.5">
+                                    {classInfo.room || 'TBA'}
+                                </div>
+                            </div>
+
+                            <div className="sm:border-l sm:border-emerald-200/80 sm:pl-6">
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-800/75">
+                                    CLASS ADVISER
+                                </div>
+                                <div className="text-sm font-semibold text-slate-800 mt-0.5">
+                                    {classInfo.adviser?.name || 'TBA'}
+                                </div>
+                            </div>
+                        </div>
+
+                        {(() => {
+                            const statusMeta = getEnrollmentStatusMeta(data?.student, Boolean(classInfo));
+                            return (
+                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${statusMeta.badgeClass}`}>
+                                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`} />
+                                    {statusMeta.label}
+                                </span>
+                            );
+                        })()}
+                    </div>
+
+                    {/* ── Weekly Timetable Section (shown on My schedule tab) ── */}
+                    {activeTab !== 'subjects' && (
+                        <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-3">
+                                <h2 className="text-sm font-bold text-slate-900 m-0">
+                                    Weekly timetable
+                                </h2>
+                                <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-500 text-[11px] font-medium">
+                                    {schedules.length === 0
+                                        ? 'Not scheduled'
+                                        : `${schedules.length} period${schedules.length === 1 ? '' : 's'}`}
+                                </span>
+                            </div>
+
+                            <WeeklyTimetableGrid
+                                schedules={schedules}
+                                perspective="student"
+                                emptyTitle="Your timetable is not ready yet"
+                                emptyDescription={`Your school is preparing the class schedule for ${classInfo.name}. Check back here for your subjects and class times.`}
+                            />
+                        </div>
+                    )}
+
+                    {/* ── My Subjects Card ── */}
+                    <div className="bg-white border border-slate-200/90 rounded-xl p-5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                            <div className="flex items-center gap-2">
+                                <BookOpen size={15} className="text-[#059669]" />
+                                <h3 className="text-sm font-bold text-slate-900 m-0">
+                                    My subjects
+                                </h3>
+                                {uniqueSubjects.length > 0 && (
+                                    <span className="text-xs font-medium text-slate-500">
+                                        ({filteredSubjects.length}{subjectSearch.trim() ? ` of ${uniqueSubjects.length}` : ''})
+                                    </span>
                                 )}
                             </div>
-
-                            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between">
-                                <span className="text-xs text-slate-500">
-                                    Today ({todayName}): {todaySchedules.length} scheduled sessions
-                                </span>
-                                <button
-                                    type="button"
-                                    onClick={() => onNavigateTab && onNavigateTab('schedule')}
-                                    className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-800 cursor-pointer border-0 bg-transparent"
-                                >
-                                    <span>Open Weekly Timetable</span>
-                                    <ArrowRight size={14} />
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Right Panel: Section & Homeroom Details */}
-                        <div className="panel flex flex-col">
-                            <div className="panel-header">
-                                <div>
-                                    <h3 className="panel-title">Section &amp; Homeroom Information</h3>
-                                    <p className="panel-subtitle">
-                                        Official classroom placement and advisory details
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div className="space-y-3 flex-1">
-                                <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-2.5">
-                                    <div className="flex items-center justify-between text-xs">
-                                        <span className="font-semibold text-slate-500">Assigned Section</span>
-                                        <span className="font-bold text-slate-900">
-                                            {classInfo?.name || 'Unassigned'}
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center justify-between text-xs">
-                                        <span className="font-semibold text-slate-500">Department</span>
-                                        <span className="font-bold text-slate-800">
-                                            {classInfo?.grade_level >= 11
-                                                ? 'Senior High School'
-                                                : 'Junior High School'}
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center justify-between text-xs">
-                                        <span className="font-semibold text-slate-500">Room Venue</span>
-                                        <span className="font-bold text-emerald-800">
-                                            {classInfo?.room || 'Main Academic Wing'}
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center justify-between text-xs">
-                                        <span className="font-semibold text-slate-500">Homeroom Adviser</span>
-                                        <span className="font-bold text-slate-900">
-                                            {classInfo?.adviser?.name || 'TBA'}
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center justify-between text-xs">
-                                        <span className="font-semibold text-slate-500">Enrolled Subjects</span>
-                                        <span className="font-bold text-emerald-700">
-                                            {distinctSubjects.length} Subjects
-                                        </span>
-                                    </div>
-                                </div>
-
-                                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-slate-700 text-xs flex items-start gap-2.5">
-                                    <AlertCircle size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-                                    <span className="leading-relaxed">
-                                        All enrolled subjects reflect official DepEd K–12 &amp; MATATAG loads assigned by San Roque NHS administration.
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between">
-                                <span className="text-xs text-slate-500">Quarter 1 Active</span>
-                                <button
-                                    type="button"
-                                    onClick={() => onNavigateTab && onNavigateTab('subjects')}
-                                    className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-800 cursor-pointer border-0 bg-transparent"
-                                >
-                                    <span>View Subjects</span>
-                                    <ArrowRight size={14} />
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* ── TAB 2: WEEKLY CLASS TIMETABLE MATRIX ── */}
-            {activeTab === 'schedule' && (
-                <DynamicKanbanTimetable
-                    schedules={schedules}
-                    classroom={classInfo}
-                    editable={false}
-                    perspective="student"
-                    title={
-                        classInfo
-                            ? `${classInfo.name} • Weekly Class Timetable (A.Y. 2026–2027)`
-                            : 'My Weekly Class Timetable (A.Y. 2026–2027)'
-                    }
-                    subtitle="Automatically synced from your enrolled classroom and dynamically sorted from earliest morning class to latest session."
-                />
-            )}
-
-            {/* ── TAB 3: ENROLLED SUBJECTS GRID ── */}
-            {activeTab === 'subjects' && (
-                <div className="panel">
-                    <div className="panel-header">
-                        <div>
-                            <h3 className="panel-title">My Subjects &amp; Assigned Teachers</h3>
-                            <p className="panel-subtitle">Official curriculum load for S.Y. 2026–2027</p>
-                        </div>
-                        <Badge variant="teal">{distinctSubjects.length} Enrolled Subjects</Badge>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                        {distinctSubjects.map((sub) => (
-                            <div
-                                key={sub.id}
-                                className="p-5 rounded-2xl bg-slate-50/70 hover:bg-white border border-slate-200/90 hover:border-emerald-400 transition-all flex flex-col justify-between shadow-xs"
-                            >
-                                <div>
-                                    <div className="flex items-center justify-between gap-2 mb-2.5">
-                                        <span className="px-2.5 py-0.5 rounded-md bg-[#00563F] text-white font-mono text-[11px] font-bold">
-                                            {sub.code || 'DEPED'}
-                                        </span>
-                                        <div className="flex items-center gap-1.5">
-                                            {sub.is_scheduled === false ? (
-                                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                                    Pending Slot
-                                                </span>
-                                            ) : (
-                                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                    {sub.scheduled_periods_count || 1} session(s)/wk
-                                                </span>
-                                            )}
-                                            <Badge variant="neutral">{sub.hours_per_week || 4} hrs/wk</Badge>
-                                        </div>
-                                    </div>
-
-                                    <h4 className="text-base font-bold text-slate-900 m-0 mb-3">
-                                        {sub.name}
-                                    </h4>
-
-                                    <div className="space-y-1.5 text-xs text-slate-600">
-                                        <div className="flex items-center gap-2">
-                                            <User size={14} className="text-emerald-600 shrink-0" />
-                                            <span>
-                                                Teacher:{' '}
-                                                <strong className="text-slate-900">
-                                                    {sub.teacher?.name || 'Department Faculty'}
-                                                </strong>
-                                            </span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <MapPin size={14} className="text-emerald-600 shrink-0" />
-                                            <span>
-                                                Room:{' '}
-                                                <strong className="text-slate-800">
-                                                    {sub.room || classInfo?.room || 'TBD'}
-                                                </strong>
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="mt-4 pt-3 border-t border-slate-200/70 flex items-center justify-between text-[11px] font-bold text-emerald-700">
-                                    <span>San Roque NHS Curriculum</span>
-                                    <CheckCircle2 size={14} className="text-emerald-600" />
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
-
-            {/* ── TAB 4: CLASSROOM & HOMEROOM ADVISORY ── */}
-            {activeTab === 'classroom' && (
-                <div className="panel">
-                    <div className="panel-header">
-                        <div>
-                            <h3 className="panel-title">My Section &amp; Homeroom Adviser</h3>
-                            <p className="panel-subtitle">Homeroom directory and classroom placement</p>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                            <div className="text-[11px] uppercase font-bold text-slate-400 tracking-wider">
-                                Class Section
-                            </div>
-                            <div className="text-xl font-extrabold text-emerald-700 mt-1">
-                                {classInfo?.name || 'Unassigned'}
-                            </div>
-                            <div className="text-xs text-slate-600 mt-1.5">
-                                Grade Level: <strong>Grade {classInfo?.grade_level}</strong>
-                            </div>
-                            {classInfo?.strand && (
-                                <div className="text-xs text-slate-600 mt-1">
-                                    Strand/Track:{' '}
-                                    <strong>
-                                        {classInfo.strand} &bull; {classInfo.track || 'Academic'}
-                                    </strong>
+                            {uniqueSubjects.length > 0 && (
+                                <div className="relative w-full sm:w-64">
+                                    <Search
+                                        size={13}
+                                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                                    />
+                                    <input
+                                        type="text"
+                                        value={subjectSearch}
+                                        onChange={(e) => setSubjectSearch(e.target.value)}
+                                        placeholder="Search subject, teacher, or room"
+                                        className="w-full pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-[#059669]"
+                                    />
                                 </div>
                             )}
                         </div>
 
-                        <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                            <div className="text-[11px] uppercase font-bold text-slate-400 tracking-wider">
-                                Classroom Venue
+                        {uniqueSubjects.length === 0 ? (
+                            <div className="space-y-1">
+                                <p className="text-xs text-slate-500 m-0">
+                                    Your subjects and teachers will appear here when your timetable is ready.
+                                </p>
+                                <p className="text-[11px] text-slate-400 m-0">
+                                    Download a PDF copy of your class timetable.
+                                </p>
                             </div>
-                            <div className="text-xl font-extrabold text-slate-900 mt-1">
-                                {classInfo?.room || 'DepEd Academic Wing'}
+                        ) : filteredSubjects.length === 0 ? (
+                            <div className="py-6 text-center text-xs text-slate-400 border-t border-slate-100">
+                                No subjects match &ldquo;{subjectSearch}&rdquo;.
                             </div>
-                            <div className="text-xs text-slate-600 mt-1.5">
-                                San Roque National High School Campus
-                            </div>
-                            <div className="text-xs text-slate-500 mt-1">
-                                Division of Zamboanga City, Region IX
-                            </div>
-                        </div>
+                        ) : (
+                            <div className="divide-y divide-slate-100 border-t border-slate-100">
+                                {filteredSubjects.map((sub) => (
+                                    <div
+                                        key={sub.id}
+                                        className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                                    >
+                                        <div>
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-xs font-semibold text-slate-900">
+                                                    {sub.name}
+                                                </span>
+                                                <span className="text-[10.5px] font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                                                    {sub.code}
+                                                </span>
+                                            </div>
+                                            <div className="flex items-center gap-3 text-[11px] text-slate-500 mt-1">
+                                                <span className="inline-flex items-center gap-1">
+                                                    <User size={11} className="text-slate-400" />
+                                                    {sub.teacher}
+                                                </span>
+                                                <span className="inline-flex items-center gap-1">
+                                                    <MapPin size={11} className="text-slate-400" />
+                                                    {sub.room}
+                                                </span>
+                                            </div>
+                                        </div>
 
-                        <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                            <div className="text-[11px] uppercase font-bold text-slate-400 tracking-wider">
-                                Homeroom Adviser
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {sub.periods.map((p, idx) => (
+                                                <span
+                                                    key={idx}
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200/80 text-[11px] text-slate-600 tabular-nums"
+                                                >
+                                                    <Clock size={10} className="text-slate-400" />
+                                                    {p}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
                             </div>
-                            <div className="text-xl font-extrabold text-slate-900 mt-1">
-                                {classInfo?.adviser?.name || 'TBA (To Be Assigned)'}
-                            </div>
-                            <div className="text-xs text-slate-600 mt-1.5">
-                                Email: <strong>{classInfo?.adviser?.email || 'N/A'}</strong>
-                            </div>
-                            <div className="text-xs text-slate-500 mt-1">
-                                Specialization: {classInfo?.adviser?.specialization || 'General Education'}
-                            </div>
-                        </div>
+                        )}
                     </div>
-                </div>
+                </>
             )}
         </div>
     );

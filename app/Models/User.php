@@ -23,8 +23,14 @@ class User extends Authenticatable
         'email',
         'password',
         'role', // admin, teacher, student
+        'admin_tier', // super_admin, sub_admin
         'must_change_password',
         'account_status', // active, pending_verification, suspended, rejected
+    ];
+
+    protected $appends = [
+        'is_super_admin',
+        'is_sub_admin',
     ];
 
     /**
@@ -54,6 +60,26 @@ class User extends Authenticatable
     public function isAdmin(): bool
     {
         return $this->role === 'admin';
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return $this->role === 'admin' && ($this->admin_tier ?? 'super_admin') !== 'sub_admin';
+    }
+
+    public function isSubAdmin(): bool
+    {
+        return $this->role === 'admin' && $this->admin_tier === 'sub_admin';
+    }
+
+    public function getIsSuperAdminAttribute(): bool
+    {
+        return $this->isSuperAdmin();
+    }
+
+    public function getIsSubAdminAttribute(): bool
+    {
+        return $this->isSubAdmin();
     }
 
     public function isTeacher(): bool

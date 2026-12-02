@@ -13,15 +13,15 @@ export default function AccessDeniedPage({
     onReturnToDashboard,
     onLogout 
 }) {
-    const roleTitle = currentUser?.role ? currentUser.role.toUpperCase() : 'USER';
-    const authorizedDashboard = `/${currentUser?.role || 'admin'}/dashboard`;
+    const isAuthenticated = Boolean(currentUser);
+    const roleTitle = currentUser?.role ? currentUser.role.toUpperCase() : 'GUEST';
 
     return (
-        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '2rem 1.5rem', background: '#F8FAFC' }}>
-            <div style={{ width: '100%', maxWidth: '520px', textAlign: 'center' }}>
+        <div className="min-h-screen flex items-center justify-center px-3.5 py-6 sm:p-8 bg-slate-50">
+            <div className="w-full max-w-[520px] text-center">
                 
                 {/* 403 Panel */}
-                <div className="panel" style={{ padding: '2.5rem 2rem', borderRadius: '16px', background: '#FFFFFF', border: '1px solid #E2E8F0', boxShadow: '0 20px 35px rgba(0, 0, 0, 0.06)' }}>
+                <div className="panel p-5 sm:p-8 rounded-2xl bg-white border border-slate-200 shadow-xl">
                     
                     {/* Access denied icon */}
                     <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1.25rem' }}>
@@ -32,7 +32,7 @@ export default function AccessDeniedPage({
 
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 12px', borderRadius: '9999px', background: 'rgba(220, 38, 38, 0.1)', border: '1px solid rgba(220, 38, 38, 0.25)', color: '#DC2626', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '1rem' }}>
                         <AlertOctagon size={14} />
-                        HTTP 403 &bull; ACCESS FORBIDDEN
+                        HTTP 403 &bull; ACCESS RESTRICTED
                     </div>
 
                     <h1 style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0F172A', marginBottom: '0.5rem' }}>
@@ -40,14 +40,22 @@ export default function AccessDeniedPage({
                     </h1>
 
                     <p style={{ fontSize: '0.9rem', color: '#64748B', lineHeight: 1.5, margin: '0 auto 1.5rem', maxWidth: '380px' }}>
-                        You do not have permission to access <strong style={{ color: '#334155' }}>{attemptedPath || 'this area'}</strong>. 
-                        Your account is authenticated as <strong style={{ color: '#0F172A' }}>{roleTitle}</strong>.
+                        {isAuthenticated ? (
+                            <>
+                                You do not have permission to access <strong style={{ color: '#334155' }}>{attemptedPath || 'this area'}</strong>. 
+                                Your account is signed in as <strong style={{ color: '#0F172A' }}>{roleTitle}</strong>.
+                            </>
+                        ) : (
+                            <>
+                                This route (<strong style={{ color: '#334155' }}>{attemptedPath || 'protected portal'}</strong>) requires authentication through its dedicated private portal link.
+                            </>
+                        )}
                     </p>
 
                     <div style={{ padding: '0.75rem 1rem', background: '#FEF2F2', borderRadius: '10px', border: '1px solid #FECACA', fontSize: '0.8rem', color: '#991B1B', marginBottom: '1.75rem', textAlign: 'left' }}>
-                        <strong>Role-Based Access Control (RBAC) Enforcement:</strong>
+                        <strong>Access Restricted:</strong>
                         <div style={{ marginTop: '2px', color: '#7F1D1D' }}>
-                            Administrative, Faculty, and Student modules are strictly isolated at both backend and application routing layers.
+                            Admin, Teacher, and Student portals are strictly separated on isolated private routes.
                         </div>
                     </div>
 
@@ -59,18 +67,24 @@ export default function AccessDeniedPage({
                             style={{ width: '100%', justifyContent: 'center', padding: '0.75rem', fontSize: '0.9rem' }}
                         >
                             <Home size={16} />
-                            <span>Return to Authorized Dashboard ({roleTitle})</span>
+                            <span>
+                                {isAuthenticated
+                                    ? `Return to My Portal (${roleTitle})`
+                                    : 'Return to School Home'}
+                            </span>
                         </button>
 
-                        <button
-                            type="button"
-                            onClick={onLogout}
-                            className="btn btn-secondary"
-                            style={{ width: '100%', justifyContent: 'center', padding: '0.65rem', fontSize: '0.85rem' }}
-                        >
-                            <LogOut size={15} />
-                            <span>Sign Out & Switch Portal</span>
-                        </button>
+                        {isAuthenticated && onLogout && (
+                            <button
+                                type="button"
+                                onClick={onLogout}
+                                className="btn btn-secondary"
+                                style={{ width: '100%', justifyContent: 'center', padding: '0.65rem', fontSize: '0.85rem' }}
+                            >
+                                <LogOut size={15} />
+                                <span>Sign Out</span>
+                            </button>
+                        )}
                     </div>
                 </div>
 
