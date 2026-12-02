@@ -269,8 +269,8 @@ export default function AdminSettingsPage() {
                                             }`}
                                         >
                                             <span
-                                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform mt-0.5 ${
-                                                    settings.teacher_maintenance ? 'translate-x-5.5 ml-0.5' : 'translate-x-0.5'
+                                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform mt-0.5 ${
+                                                    settings.teacher_maintenance ? 'translate-x-5' : 'translate-x-0.5'
                                                 }`}
                                             />
                                         </button>
@@ -319,8 +319,8 @@ export default function AdminSettingsPage() {
                                             }`}
                                         >
                                             <span
-                                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform mt-0.5 ${
-                                                    settings.student_maintenance ? 'translate-x-5.5 ml-0.5' : 'translate-x-0.5'
+                                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform mt-0.5 ${
+                                                    settings.student_maintenance ? 'translate-x-5' : 'translate-x-0.5'
                                                 }`}
                                             />
                                         </button>
